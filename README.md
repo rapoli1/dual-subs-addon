@@ -19,6 +19,22 @@ npm test                # pruebas de parsers y de la fusión con fixtures
 
 Manifest local: `http://localhost:7000/manifest.json`
 
+## Tarjetas de Anki (local)
+
+`tools/make-cards.js` genera **~10 tarjetas por episodio** desde los subtítulos: empareja cada línea japonesa con su traducción por solape de tiempos y elige las de gramática más representativa para N4–N3 (〜てある, 〜なければならない, condicionales, pasiva, causativa, etc.), con tope de 2 por patrón y repartidas a lo largo del episodio. Salida: un TSV que Anki importa directo (Archivo → Importar), con la línea JP al frente, la traducción atrás, el minuto del episodio y el patrón gramatical como nota y etiqueta.
+
+```bash
+# Desde dos archivos de subtítulos que ya tengas:
+node tools/make-cards.js --jp frieren-jp.srt --en frieren-en.srt
+
+# O por id de IMDb, reutilizando las fuentes del addon:
+node tools/make-cards.js --id tt22248376:1:1          # Frieren S1E1, JP+EN
+node tools/make-cards.js --id tt0816692 --lang es     # película, JP+ES
+node tools/make-cards.js --id tt22248376:1:1 --count 15
+```
+
+En el modo por id, el japonés de anime sale de Kitsunekko sin llave; el segundo idioma necesita `OPENSUBTITLES_API_KEY` en el entorno, igual que el addon. Son tarjetas de texto: el audio de la línea y la captura de escena no salen de los subtítulos (eso necesita el archivo de video).
+
 ## Desplegar en Vercel (Hobby)
 
 1. Entra a [vercel.com](https://vercel.com) con tu cuenta y elige **Add New → Project**.
