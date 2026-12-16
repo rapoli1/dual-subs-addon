@@ -100,6 +100,30 @@ ok('selectCards aplica el tope de 2 por patrón', () => {
   assert.ok(!cards.some((c) => c.jp === 'もう予約してあるから大丈夫。'));
 });
 
+ok('matchPatterns no confunde ものになる ni みたい con のに/たい', () => {
+  assert.ok(!matchPatterns('長いものになるんだろうね').some((p) => p.slug === 'noni'));
+  assert.ok(!matchPatterns('クソみたいな思い出しかない').some((p) => p.slug === 'tai'));
+  assert.ok(matchPatterns('よかったのに').some((p) => p.slug === 'noni'));
+  assert.ok(matchPatterns('放り込んでおいてくれた').some((p) => p.slug === 'te-oku'));
+});
+
+ok('alignPairs quita la etiqueta de hablante del JP', () => {
+  const jp = [{ start: 0, end: 3000, text: '（フリーレン）街なかだと見えにくいね' }];
+  const en = [{ start: 0, end: 3000, text: 'Hard to see in town.' }];
+  assert.strictEqual(alignPairs(jp, en)[0].jp, '街なかだと見えにくいね');
+});
+
+ok('selectCards reparte las tarjetas a lo largo del episodio', () => {
+  // Gramática pesada concentrada al inicio y una línea con patrón por
+  // tramo después: sin reparto, las 10 saldrían de los primeros minutos.
+  const mk = (min, jp) => ({ start: min * 60000, end: min * 60000 + 3000, jp, en: 'x' });
+  const many = [];
+  for (let i = 0; i < 10; i++) many.push(mk(i, `窓を開けてあるから涼しい${i}よ。`));
+  for (let i = 1; i <= 9; i++) many.push(mk(i * 3, `雨が降ったら試合${i}は中止になる。`));
+  const spread = selectCards(many, 10);
+  assert.ok(spread[spread.length - 1].start >= 20 * 60000);
+});
+
 ok('cardsToTsv trae la cabecera de Anki y una fila por tarjeta', () => {
   const tsv = cardsToTsv(cards);
   assert.ok(tsv.startsWith('#separator:tab'));
