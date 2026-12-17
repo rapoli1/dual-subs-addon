@@ -211,15 +211,21 @@ ok('Fusión: conserva cues simultáneos de la misma pista, aplana a 1 línea por
 ok('Fusión: aplana saltos internos a 2 líneas anchas y quita etiquetas de hablante JP', () => {
   const p = [
     { start: 0, end: 3000, text: '(真幸) そ… そうよね\n私 もう30だしね' },
-    { start: 4000, end: 6000, text: '（本当に？）' },
+    { start: 4000, end: 6000, text: '（フリーレン）\n王都が見えてきたね' },
+    { start: 7000, end: 9000, text: '\u200E（有栖）\nうん\n（こまろ）\nえっ' },
+    { start: 10000, end: 12000, text: '（本当に？）' },
   ];
   const s = [
     { start: 0, end: 3000, text: '(Sniff)\nRight,' },
-    { start: 4000, end: 6000, text: 'Really?' },
+    { start: 4000, end: 6000, text: 'The capital is in sight.' },
+    { start: 7000, end: 9000, text: 'Yeah / Huh?' },
+    { start: 10000, end: 12000, text: 'Really?' },
   ];
   const out = mergeCues(p, s);
   assert.strictEqual(out[0].text, 'そ… そうよね 私 もう30だしね\n(Sniff) Right,');
-  assert.strictEqual(out[1].text, '（本当に？）\nReally?');
+  assert.strictEqual(out[1].text, '王都が見えてきたね\nThe capital is in sight.');
+  assert.strictEqual(out[2].text, 'うん えっ\nYeah / Huh?');
+  assert.strictEqual(out[3].text, '（本当に？）\nReally?');
 });
 
 ok('Fusión: línea EN sin JP se conserva sola', () => {
