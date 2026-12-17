@@ -107,6 +107,22 @@ ok('matchPatterns no confunde ものになる ni みたい con のに/たい', (
   assert.ok(matchPatterns('放り込んでおいてくれた').some((p) => p.slug === 'te-oku'));
 });
 
+ok('matchPatterns evita falsos solapes en なければならない y てもらった, y cubre formas con で', () => {
+  const slugsObl = matchPatterns('明日までにレポートを書かなければならない。').map((p) => p.slug);
+  assert.deepStrictEqual(slugsObl, ['nakereba']);
+
+  const slugsFav = matchPatterns('友達に駅まで送ってもらった。').map((p) => p.slug);
+  assert.deepStrictEqual(slugsFav, ['te-morau']);
+
+  assert.ok(matchPatterns('この本を読んでしまった。').some((p) => p.slug === 'te-shimau'));
+  assert.ok(matchPatterns('先生が本を読んでくれた。').some((p) => p.slug === 'te-morau'));
+  assert.ok(matchPatterns('君にも読んでほしい。').some((p) => p.slug === 'te-hoshii'));
+  assert.ok(matchPatterns('手紙を読んでから返事を書く。').some((p) => p.slug === 'te-kara'));
+  assert.ok(matchPatterns('ここで飲んではいけない。').some((p) => p.slug === 'tewa-ikenai'));
+  assert.ok(matchPatterns('何度読んでも分からない。').some((p) => p.slug === 'temo'));
+  assert.ok(matchPatterns('君ならきっとできる。').some((p) => p.slug === 'nara'));
+});
+
 ok('alignPairs quita la etiqueta de hablante del JP', () => {
   const jp = [{ start: 0, end: 3000, text: '（フリーレン）街なかだと見えにくいね' }];
   const en = [{ start: 0, end: 3000, text: 'Hard to see in town.' }];
@@ -124,14 +140,16 @@ ok('selectCards reparte las tarjetas a lo largo del episodio', () => {
   assert.ok(spread[spread.length - 1].start >= 20 * 60000);
 });
 
-ok('cardsToTsv trae la cabecera de Anki y una fila por tarjeta', () => {
+ok('cardsToTsv trae la cabecera de Anki (5 columnas) y soporta español', () => {
   const tsv = cardsToTsv(cards);
   assert.ok(tsv.startsWith('#separator:tab'));
-  assert.ok(tsv.includes('#columns:Japonés\tInglés\tTiempo\tGramática'));
+  assert.ok(tsv.includes('#columns:Japonés\tInglés\tTiempo\tGramática\tEtiquetas'));
   const rows = tsv.trim().split('\n').slice(4);
   assert.strictEqual(rows.length, cards.length);
   assert.ok(rows[0].split('\t').length === 5);
   assert.ok(rows.every((r) => r.split('\t')[4].includes('dual_subs')));
+  const tsvEs = cardsToTsv(cards, 'es');
+  assert.ok(tsvEs.includes('#columns:Japonés\tEspañol\tTiempo\tGramática\tEtiquetas'));
 });
 
 ok('formatTime formatea m:ss y h:mm:ss', () => {

@@ -117,7 +117,7 @@ async function main() {
   }
 
   const out = args.out || `tarjetas-${label}.tsv`;
-  fs.writeFileSync(out, cardsToTsv(cards), 'utf8');
+  fs.writeFileSync(out, cardsToTsv(cards, lang), 'utf8');
 
   console.log(`Pares JP+${lang.toUpperCase()} alineados: ${pairs.length}`);
   console.log(`Tarjetas generadas: ${cards.length} (meta: ${count})`);

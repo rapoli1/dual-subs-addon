@@ -9,10 +9,14 @@ const zlib = require('zlib');
 const assert = require('assert');
 const {
   parseSubtitles,
+  decodeSubtitleBuffer,
+  parseTimestamp,
   unzipEntries,
   mergeCues,
   cuesToSrt,
 } = require('../lib/subs');
+const { episodeScore, pickBestFile, kkBuildFileEntry } = require('../lib/sources');
+const handler = require('../lib/handler');
 
 let passed = 0;
 function ok(name, fn) {
@@ -45,22 +49,43 @@ ok('SRT EN parsea 4 cues', () => {
   assert.strictEqual(en[1].end, 6200);
 });
 
-ok('ASS parsea Dialogue y convierte \\N', () => {
+ok('ASS parsea Dialogue tras [V4+ Styles] y convierte \\N y \\n', () => {
   const ass = [
     '[Script Info]',
     'Title: test',
     '',
+    '[V4+ Styles]',
+    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+    'Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1',
+    '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
     'Dialogue: 0,0:00:01.00,0:00:03.50,Default,,0,0,0,,行くぞ。\\N分かった。',
-    'Dialogue: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,,{\\pos(10,10)}次。',
+    'Dialogue: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,,{\\pos(10,10)}次。\\nはい。',
   ].join('\n');
   const cues = parseSubtitles(ass, 'x.ass');
   assert.strictEqual(cues.length, 2);
   assert.strictEqual(cues[0].start, 1000);
   assert.strictEqual(cues[0].end, 3500);
   assert.strictEqual(cues[0].text, '行くぞ。\n分かった。');
-  assert.strictEqual(cues[1].text, '次。');
+  assert.strictEqual(cues[1].text, '次。\nはい。');
+});
+
+ok('WebVTT MM:SS.mmm y décimas de segundo se parsean bien', () => {
+  assert.strictEqual(parseTimestamp('01:23.456'), 83456);
+  assert.strictEqual(parseTimestamp('00:00:01,5'), 1500);
+  const vtt = 'WEBVTT\n\n00:01.500 --> 00:03.000\nHola VTT\n';
+  const cues = parseSubtitles(vtt, 'x.vtt');
+  assert.strictEqual(cues.length, 1);
+  assert.strictEqual(cues[0].start, 1500);
+  assert.strictEqual(cues[0].end, 3000);
+});
+
+ok('decodeSubtitleBuffer decodifica UTF-16LE con BOM', () => {
+  const bom = Buffer.from([0xff, 0xfe]);
+  const body = Buffer.from('行くぞ。', 'utf16le');
+  const text = decodeSubtitleBuffer(Buffer.concat([bom, body]));
+  assert.strictEqual(text.replace(/^\uFEFF/, ''), '行くぞ。');
 });
 
 // --- ZIP mínimo --------------------------------------------------------------
@@ -151,7 +176,6 @@ ok('Fusión: JP arriba y EN abajo en el solape simple', () => {
 });
 
 ok('Fusión: una línea EN que abarca dos JP aparece en ambas', () => {
-  const withJp2 = merged.find((c) => c.jp === undefined && c.text.includes('待って'));
   const segJp2 = merged.find(
     (c) => c.start === 3500 && c.text === '待って、まだ準備ができていない。\nWait, I\'m not ready yet.'
   );
@@ -160,7 +184,19 @@ ok('Fusión: una línea EN que abarca dos JP aparece en ambas', () => {
     (c) => c.start === 6000 && c.text === '大丈夫、すぐ戻るよ。\nWait, I\'m not ready yet.'
   );
   assert.ok(segJp3, 'la EN larga también acompaña a la tercera JP');
-  assert.ok(withJp2 === undefined || true);
+});
+
+ok('Fusión: conserva cues simultáneos de la misma pista y deduplica capas', () => {
+  const p = [
+    { start: 0, end: 5000, text: '看板' },
+    { start: 1000, end: 3000, text: 'おはよう' },
+    { start: 1000, end: 3000, text: 'おはよう' },
+  ];
+  const s = [{ start: 1000, end: 3000, text: 'Good morning' }];
+  const out = mergeCues(p, s);
+  const mid = out.find((c) => c.start === 1000 && c.end === 3000);
+  assert.ok(mid);
+  assert.strictEqual(mid.text, '看板\nおはよう\nGood morning');
 });
 
 ok('Fusión: línea EN sin JP se conserva sola', () => {
@@ -176,6 +212,74 @@ ok('Salida SRT bien formada', () => {
   assert.strictEqual(reparsed.length, merged.length);
 });
 
-console.log(`\n${passed} pruebas pasaron.`);
-console.log('\n--- SRT fusionado de ejemplo ---\n');
-console.log(cuesToSrt(merged));
+// --- Kitsunekko: matching de episodios, packs ZIP y URLs HTML ----------------
+
+ok('episodeScore detecta - 05, [05], 第05話 y packs ZIP de temporada', () => {
+  assert.ok(episodeScore('[SubsPlease] Frieren - 05 [1080p].ass', 1, 5) >= 78);
+  assert.ok(episodeScore('Frieren [05] WebRip.srt', 1, 5) >= 78);
+  assert.ok(episodeScore('葬送のフリーレン 第05話.srt', 1, 5) >= 85);
+  assert.strictEqual(episodeScore('Frieren (01-28).zip', 1, 5), 40);
+  assert.strictEqual(episodeScore('Frieren - 02.zip', 1, 5), -1);
+  const picked = pickBestFile(
+    [
+      { name: 'Frieren - 02.zip' },
+      { name: 'Frieren (01-28).zip' },
+    ],
+    1,
+    5
+  );
+  assert.strictEqual(picked.name, 'Frieren (01-28).zip');
+});
+
+ok('kkBuildFileEntry decodifica entidades HTML y evita doble-encoding', () => {
+  const e = kkBuildFileEntry('subtitles/japanese/Spice%20%26amp%3B%20Wolf/Ep%2001.srt');
+  assert.strictEqual(e.name, 'Ep 01.srt');
+  assert.ok(!e.url.includes('%2520'));
+  const e2 = kkBuildFileEntry('subtitles/japanese/Spice &amp; Wolf/Ep #01.srt');
+  assert.strictEqual(e2.name, 'Ep #01.srt');
+  assert.ok(e2.url.includes('%2301.srt'));
+  assert.ok(e2.url.includes('Spice%20%26%20Wolf'));
+});
+
+// --- Handler: errores sin caché y rewrite de Vercel --------------------------
+
+function callHandler(url, headers = {}) {
+  return new Promise((resolve) => {
+    const res = {
+      status: 0,
+      headers: {},
+      body: '',
+      writeHead(s, h) {
+        this.status = s;
+        this.headers = h;
+      },
+      end(b) {
+        this.body = b || '';
+        resolve(this);
+      },
+    };
+    handler({ method: 'GET', url, headers }, res);
+  });
+}
+
+(async () => {
+  const bad = await callHandler('/subtitles/series/%E0%A4%A.json');
+  assert.strictEqual(bad.status, 400);
+  assert.strictEqual(bad.headers['Cache-Control'], 'no-store');
+  passed++;
+  console.log('ok - Handler devuelve 400 sin caché ante URL malformada');
+
+  const notFound = await callHandler('/no-existe');
+  assert.strictEqual(notFound.status, 404);
+  assert.strictEqual(notFound.headers['Cache-Control'], 'no-store');
+  passed++;
+  console.log('ok - Handler devuelve 404 sin caché');
+
+  const manifest = await callHandler('/api/index.js?path=/manifest.json');
+  assert.strictEqual(manifest.status, 200);
+  assert.strictEqual(JSON.parse(manifest.body).id, 'community.dualsubs.jpen.casero');
+  passed++;
+  console.log('ok - Handler resuelve rewrite de Vercel con ?path=/manifest.json');
+
+  console.log(`\n${passed} pruebas pasaron.`);
+})();
