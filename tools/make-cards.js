@@ -16,14 +16,16 @@
 // Opciones:
 //   --count N    tarjetas a generar (default 10)
 //   --lang en|es segundo idioma en el modo --id (default en)
+//   --tag TAG    etiqueta de episodio/serie en Anki (default: derivada del título o archivo)
 //   --out FILE   archivo TSV de salida (default: tarjetas-<id o 'episodio'>.tsv)
 //
 // El TSV se importa en Anki con Archivo → Importar; las columnas ya vienen
 // declaradas en la cabecera del archivo.
 
 const fs = require('fs');
-const { parseSubtitles, decodeSubtitleBuffer } = require('../lib/subs');
-const { alignPairs, selectCards, cardsToTsv } = require('../lib/cards');
+const path = require('path');
+const { parseSubtitles, decodeSubtitleBuffer, alignSecondaryCues } = require('../lib/subs');
+const { alignPairs, selectCards, cardsToTsv, sanitizeTag } = require('../lib/cards');
 
 function parseArgs(argv) {
   const args = {};
@@ -49,7 +51,7 @@ function readCuesFromFile(file) {
 }
 
 async function cuesById(rawId, lang) {
-  const { findSubtitle } = require('../lib/sources');
+  const { findSubtitle, getTitles } = require('../lib/sources');
   const parts = String(rawId).split(':');
   const imdbId = parts[0];
   const isSeries = parts.length >= 3;
@@ -59,11 +61,16 @@ async function cuesById(rawId, lang) {
     season: isSeries ? Number(parts[1]) : null,
     episode: isSeries ? Number(parts[2]) : null,
   };
-  const [jp, second] = await Promise.all([
+  const [jp, second, titles] = await Promise.all([
     findSubtitle('ja', ctx),
     findSubtitle(lang, ctx),
+    getTitles(ctx.type, imdbId).catch(() => []),
   ]);
-  return { jp, second };
+  const titleBase = sanitizeTag((titles && titles[0]) || imdbId);
+  const epSuffix = isSeries
+    ? `_s${String(ctx.season).padStart(2, '0')}e${String(ctx.episode).padStart(2, '0')}`
+    : '';
+  return { jp, second, autoTag: `${titleBase}${epSuffix}` };
 }
 
 async function main() {
@@ -74,18 +81,21 @@ async function main() {
   let jpCues;
   let secondCues;
   let label;
+  let autoTag = '';
 
   if (args.jp && args.en) {
     jpCues = readCuesFromFile(args.jp);
     secondCues = readCuesFromFile(args.en);
     label = 'episodio';
+    autoTag = sanitizeTag(path.basename(args.jp, path.extname(args.jp)));
     if (!jpCues.length || !secondCues.length) {
       console.error('Alguno de los dos archivos no trajo cues legibles.');
       process.exit(1);
     }
   } else if (args.id) {
     label = String(args.id).replace(/[:]/g, '-');
-    const { jp, second } = await cuesById(args.id, lang);
+    const { jp, second, autoTag: idTag } = await cuesById(args.id, lang);
+    autoTag = idTag;
     if (!jp) {
       console.error(
         `Sin subtítulo en japonés para ${args.id}. En anime sale de Kitsunekko sin llave; ` +
@@ -109,18 +119,28 @@ async function main() {
     process.exit(1);
   }
 
-  const pairs = alignPairs(jpCues, secondCues);
+  const { cues: alignedSecond, offsetMs } = alignSecondaryCues(jpCues, secondCues);
+  const pairs = alignPairs(jpCues, alignedSecond, { autoOffset: false });
   const cards = selectCards(pairs, count);
   if (!cards.length) {
     console.error('No salieron tarjetas: las dos pistas no se solapan o todo cayó en los filtros.');
     process.exit(1);
   }
 
+  const episodeTag = sanitizeTag(args.tag || autoTag);
   const out = args.out || `tarjetas-${label}.tsv`;
-  fs.writeFileSync(out, cardsToTsv(cards, lang), 'utf8');
+  fs.writeFileSync(
+    out,
+    cardsToTsv(cards, { lang, extraTags: episodeTag ? [episodeTag] : [] }),
+    'utf8'
+  );
 
+  if (offsetMs) {
+    console.log(`Desfase JP↔${lang.toUpperCase()} corregido automáticamente: ${offsetMs > 0 ? '+' : ''}${offsetMs} ms`);
+  }
   console.log(`Pares JP+${lang.toUpperCase()} alineados: ${pairs.length}`);
   console.log(`Tarjetas generadas: ${cards.length} (meta: ${count})`);
+  if (episodeTag) console.log(`Etiqueta de episodio: ${episodeTag}`);
   for (const c of cards) {
     const tag = c.patterns.length ? ` [${c.patterns[0]}]` : '';
     console.log(`  ${c.jp}${tag}`);

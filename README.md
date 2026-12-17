@@ -5,8 +5,8 @@ Addon que solo sirve el recurso `subtitles` (películas y series). Cuando un tí
 ## Fuentes y la llave
 
 - **Japonés de anime: Kitsunekko, sin llave.** Kitsunekko ya solo aloja subtítulos en japonés (su directorio en inglés desapareció), así que sin llave el addon sirve el japonés solo en anime, y nada en el resto.
-- **Inglés/español y todo lo demás: OpenSubtitles.** Necesita una cuenta gratis de OpenSubtitles y su API key. Con cuenta gratis son 20 descargas/día; el addon cachea en memoria el archivo fusionado y las descargas para no gastar cuota de más.
-- La API key va **solo** como variable de entorno `OPENSUBTITLES_API_KEY` en el hosting. Nunca en el código ni en el repo.
+- **Inglés/español y todo lo demás: OpenSubtitles.** Necesita una cuenta gratis de OpenSubtitles y su API key. Sin login de usuario el límite anónimo suele ser menor (5–10/día); si además agregas `OPENSUBTITLES_USERNAME` y `OPENSUBTITLES_PASSWORD`, el addon hace `/login` (JWT cacheado) para aprovechar las **20 descargas/día** de la cuenta gratis. Además cachea en memoria el archivo fusionado y las descargas para no gastar cuota de más.
+- Las credenciales van **solo** como variables de entorno (`OPENSUBTITLES_API_KEY` y, opcionalmente, `OPENSUBTITLES_USERNAME` / `OPENSUBTITLES_PASSWORD`) en el hosting. Nunca en el código ni en el repo.
 
 Limitación de fondo: los subtítulos JP y EN se producen por separado, así que a veces no dicen exactamente lo mismo. Es el mismo límite que tiene Dual Subs.
 
@@ -31,15 +31,16 @@ node tools/make-cards.js --jp frieren-jp.srt --en frieren-en.srt
 node tools/make-cards.js --id tt22248376:1:1          # Frieren S1E1, JP+EN
 node tools/make-cards.js --id tt0816692 --lang es     # película, JP+ES
 node tools/make-cards.js --id tt22248376:1:1 --count 15
+node tools/make-cards.js --id tt22248376:1:1 --tag frieren_s01e01
 ```
 
-En el modo por id, el japonés de anime sale de Kitsunekko sin llave; el segundo idioma necesita `OPENSUBTITLES_API_KEY` en el entorno, igual que el addon. Son tarjetas de texto: el audio de la línea y la captura de escena no salen de los subtítulos (eso necesita el archivo de video).
+Por defecto añade automáticamente una etiqueta de episodio (derivada del título o del nombre de archivo) junto con `dual_subs` y los patrones gramaticales, y corrige desfases constantes entre las dos pistas antes de emparejar. En el modo por id, el japonés de anime sale de Kitsunekko sin llave; el segundo idioma necesita `OPENSUBTITLES_API_KEY` en el entorno, igual que el addon. Son tarjetas de texto: el audio de la línea y la captura de escena no salen de los subtítulos (eso necesita el archivo de video).
 
 ## Desplegar en Vercel (Hobby)
 
 1. Entra a [vercel.com](https://vercel.com) con tu cuenta y elige **Add New → Project**.
 2. Importa el repo de GitHub `dual-subs-addon`. Vercel detecta solo la estructura: la función vive en `api/index.js` y `vercel.json` reescribe todo el tráfico hacia ella. No hay que configurar build ni dependencias (el proyecto no usa ninguna).
-3. (Opcional, recomendado) En **Settings → Environment Variables** agrega `OPENSUBTITLES_API_KEY` con tu API key de OpenSubtitles. Sin ella el addon funciona, pero solo entrega japonés de anime.
+3. (Opcional, recomendado) En **Settings → Environment Variables** agrega `OPENSUBTITLES_API_KEY` con tu API key de OpenSubtitles (y opcionalmente `OPENSUBTITLES_USERNAME` + `OPENSUBTITLES_PASSWORD` para habilitar los 20/día vía `/login`). Sin ella el addon funciona, pero solo entrega japonés de anime.
 4. Deploy. La URL queda como `https://<tu-proyecto>.vercel.app`.
 
 ## Instalar en Nuvio
@@ -50,7 +51,7 @@ En Nuvio (o Stremio), ve a Addons → instalar por URL y pega:
 https://<tu-proyecto>.vercel.app/manifest.json
 ```
 
-Al reproducir un título, en la lista de subtítulos aparecen dos opciones del addon: dual JP+EN y dual JP+ES.
+Al reproducir un título con `OPENSUBTITLES_API_KEY` configurada, aparecen dos opciones diferenciadas del addon: **English** (`dual-jp-en`, JP+EN) y **Spanish** (`dual-jp-es`, JP+ES). Sin llave, aparece una sola pista **Japanese** (JP de anime vía Kitsunekko).
 
 ## Cómo está hecho
 

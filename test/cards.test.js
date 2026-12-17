@@ -140,7 +140,24 @@ ok('selectCards reparte las tarjetas a lo largo del episodio', () => {
   assert.ok(spread[spread.length - 1].start >= 20 * 60000);
 });
 
-ok('cardsToTsv trae la cabecera de Anki (5 columnas) y soporta español', () => {
+ok('alignPairs corrige automáticamente un desfase constante de 2.5 s', () => {
+  const jpShifted = Array.from({ length: 20 }, (_, i) => ({
+    start: 10000 + i * 6000,
+    end: 12000 + i * 6000,
+    text: `窓を開けてあるから涼しい${i}よ。`,
+  }));
+  const enShifted = Array.from({ length: 20 }, (_, i) => ({
+    start: 12500 + i * 6000,
+    end: 14500 + i * 6000,
+    text: `Translation ${i}`,
+  }));
+  const aligned = alignPairs(jpShifted, enShifted);
+  assert.strictEqual(aligned.length, 20);
+  assert.strictEqual(aligned[0].en, 'Translation 0');
+  assert.strictEqual(aligned[19].en, 'Translation 19');
+});
+
+ok('cardsToTsv trae la cabecera de Anki (5 columnas), español y etiqueta de episodio', () => {
   const tsv = cardsToTsv(cards);
   assert.ok(tsv.startsWith('#separator:tab'));
   assert.ok(tsv.includes('#columns:Japonés\tInglés\tTiempo\tGramática\tEtiquetas'));
@@ -148,8 +165,10 @@ ok('cardsToTsv trae la cabecera de Anki (5 columnas) y soporta español', () => 
   assert.strictEqual(rows.length, cards.length);
   assert.ok(rows[0].split('\t').length === 5);
   assert.ok(rows.every((r) => r.split('\t')[4].includes('dual_subs')));
-  const tsvEs = cardsToTsv(cards, 'es');
+  const tsvEs = cardsToTsv(cards, { lang: 'es', extraTags: ['Frieren: S01E01'] });
   assert.ok(tsvEs.includes('#columns:Japonés\tEspañol\tTiempo\tGramática\tEtiquetas'));
+  const esRows = tsvEs.trim().split('\n').slice(4);
+  assert.ok(esRows.every((r) => r.split('\t')[4].includes('frieren_s01e01')));
 });
 
 ok('formatTime formatea m:ss y h:mm:ss', () => {

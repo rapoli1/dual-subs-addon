@@ -12,10 +12,17 @@ const {
   decodeSubtitleBuffer,
   parseTimestamp,
   unzipEntries,
+  estimateOffsetMs,
+  alignSecondaryCues,
   mergeCues,
   cuesToSrt,
 } = require('../lib/subs');
-const { episodeScore, pickBestFile, kkBuildFileEntry } = require('../lib/sources');
+const {
+  episodeScore,
+  pickBestFile,
+  kkBuildFileEntry,
+  kkRankFolders,
+} = require('../lib/sources');
 const handler = require('../lib/handler');
 
 let passed = 0;
@@ -161,27 +168,29 @@ ok('ZIP: lee entradas stored y deflate', () => {
   );
 });
 
-// --- Fusión ------------------------------------------------------------------
+// --- Fusión y anti-parpadeo --------------------------------------------------
 
 const merged = mergeCues(jp, en);
+const mergedRaw = mergeCues(jp, en, { minSliverMs: 0 });
 
-ok('Fusión: 12 segmentos por los cortes de ambas pistas', () => {
-  assert.strictEqual(merged.length, 12);
+ok('Fusión: sin suavizado produce 12 segmentos exactos', () => {
+  assert.strictEqual(mergedRaw.length, 12);
 });
 
-ok('Fusión: JP arriba y EN abajo en el solape simple', () => {
-  const cue = merged.find((c) => c.start === 1200 && c.end === 2800);
-  assert.ok(cue, 'existe el segmento 1200-2800');
-  assert.strictEqual(cue.text, "行くぞ。\nLet's go.");
+ok('Fusión: anti-parpadeo absorbe micro-segmentos y deja 7 bloques limpios', () => {
+  assert.strictEqual(merged.length, 7);
+  assert.strictEqual(merged[0].start, 1000);
+  assert.strictEqual(merged[0].end, 3000);
+  assert.strictEqual(merged[0].text, "行くぞ。\nLet's go.");
 });
 
 ok('Fusión: una línea EN que abarca dos JP aparece en ambas', () => {
   const segJp2 = merged.find(
-    (c) => c.start === 3500 && c.text === '待って、まだ準備ができていない。\nWait, I\'m not ready yet.'
+    (c) => c.start === 3400 && c.text === "待って、まだ準備ができていない。\nWait, I'm not ready yet."
   );
   assert.ok(segJp2);
   const segJp3 = merged.find(
-    (c) => c.start === 6000 && c.text === '大丈夫、すぐ戻るよ。\nWait, I\'m not ready yet.'
+    (c) => c.start === 6000 && c.text === "大丈夫、すぐ戻るよ。\nWait, I'm not ready yet."
   );
   assert.ok(segJp3, 'la EN larga también acompaña a la tercera JP');
 });
@@ -207,9 +216,29 @@ ok('Fusión: línea EN sin JP se conserva sola', () => {
 
 ok('Salida SRT bien formada', () => {
   const srt = cuesToSrt(merged);
-  assert.ok(srt.startsWith('1\n00:00:01,000 --> 00:00:01,200\n行くぞ。'));
+  assert.ok(srt.startsWith("1\n00:00:01,000 --> 00:00:03,000\n行くぞ。\nLet's go."));
   const reparsed = parseSubtitles(srt, 'out.srt');
   assert.strictEqual(reparsed.length, merged.length);
+});
+
+// --- Auto-offset -------------------------------------------------------------
+
+ok('estimateOffsetMs detecta un desfase constante de -2400 ms y no toca pistas sincronizadas', () => {
+  const mkCues = (shift, jitter = 0) =>
+    Array.from({ length: 25 }, (_, i) => {
+      const start = 10000 + i * 5500 + shift + ((i % 3) - 1) * jitter;
+      return { start, end: start + 2200, text: `line ${i}` };
+    });
+  const baseJp = mkCues(0);
+  const shiftedEn = mkCues(2400, 80); // EN va 2.4 s tarde -> requiere -2400 ms
+  const off = estimateOffsetMs(baseJp, shiftedEn);
+  assert.ok(Math.abs(off - -2400) <= 100, `offset detectado: ${off}`);
+
+  const syncedEn = mkCues(0, 120);
+  assert.strictEqual(estimateOffsetMs(baseJp, syncedEn), 0);
+
+  const aligned = alignSecondaryCues(baseJp, shiftedEn);
+  assert.ok(Math.abs(aligned.cues[0].start - baseJp[0].start) <= 150);
 });
 
 // --- Kitsunekko: matching de episodios, packs ZIP y URLs HTML ----------------
@@ -241,7 +270,16 @@ ok('kkBuildFileEntry decodifica entidades HTML y evita doble-encoding', () => {
   assert.ok(e2.url.includes('Spice%20%26%20Wolf'));
 });
 
-// --- Handler: errores sin caché y rewrite de Vercel --------------------------
+ok('kkRankFolders prioriza la carpeta de la temporada pedida con respaldo', () => {
+  const folders = ['Sousou no Frieren', 'Sousou no Frieren 2nd Season', 'Other Anime'];
+  const s2 = kkRankFolders(folders, ['Sousou no Frieren'], 2);
+  assert.strictEqual(s2[0], 'Sousou no Frieren 2nd Season');
+  assert.strictEqual(s2[1], 'Sousou no Frieren');
+  const s1 = kkRankFolders(folders, ['Sousou no Frieren'], 1);
+  assert.strictEqual(s1[0], 'Sousou no Frieren');
+});
+
+// --- Handler: errores sin caché, idiomas diferenciados y rewrite de Vercel ---
 
 function callHandler(url, headers = {}) {
   return new Promise((resolve) => {
@@ -280,6 +318,29 @@ function callHandler(url, headers = {}) {
   assert.strictEqual(JSON.parse(manifest.body).id, 'community.dualsubs.jpen.casero');
   passed++;
   console.log('ok - Handler resuelve rewrite de Vercel con ?path=/manifest.json');
+
+  const prevKey = process.env.OPENSUBTITLES_API_KEY;
+  try {
+    delete process.env.OPENSUBTITLES_API_KEY;
+    const noKey = await callHandler('/subtitles/series/tt22248376:1:1.json', { host: 'localhost:7000' });
+    const subsNoKey = JSON.parse(noKey.body).subtitles;
+    assert.strictEqual(subsNoKey.length, 1);
+    assert.strictEqual(subsNoKey[0].lang, 'jpn');
+
+    process.env.OPENSUBTITLES_API_KEY = 'dummy-key';
+    const withKey = await callHandler('/subtitles/series/tt22248376:1:1.json', { host: 'localhost:7000' });
+    const subsWithKey = JSON.parse(withKey.body).subtitles;
+    assert.strictEqual(subsWithKey.length, 2);
+    assert.deepStrictEqual(
+      subsWithKey.map((s) => s.lang),
+      ['eng', 'spa']
+    );
+    passed++;
+    console.log('ok - Handler diferencia idiomas (eng/spa con llave, jpn sin llave)');
+  } finally {
+    if (prevKey === undefined) delete process.env.OPENSUBTITLES_API_KEY;
+    else process.env.OPENSUBTITLES_API_KEY = prevKey;
+  }
 
   console.log(`\n${passed} pruebas pasaron.`);
 })();
