@@ -195,7 +195,7 @@ ok('Fusión: una línea EN que abarca dos JP aparece en ambas', () => {
   assert.ok(segJp3, 'la EN larga también acompaña a la tercera JP');
 });
 
-ok('Fusión: conserva cues simultáneos de la misma pista y deduplica capas', () => {
+ok('Fusión: conserva cues simultáneos de la misma pista, aplana a 1 línea por idioma y deduplica capas', () => {
   const p = [
     { start: 0, end: 5000, text: '看板' },
     { start: 1000, end: 3000, text: 'おはよう' },
@@ -205,7 +205,21 @@ ok('Fusión: conserva cues simultáneos de la misma pista y deduplica capas', ()
   const out = mergeCues(p, s);
   const mid = out.find((c) => c.start === 1000 && c.end === 3000);
   assert.ok(mid);
-  assert.strictEqual(mid.text, '看板\nおはよう\nGood morning');
+  assert.strictEqual(mid.text, '看板 おはよう\nGood morning');
+});
+
+ok('Fusión: aplana saltos internos a 2 líneas anchas y quita etiquetas de hablante JP', () => {
+  const p = [
+    { start: 0, end: 3000, text: '(真幸) そ… そうよね\n私 もう30だしね' },
+    { start: 4000, end: 6000, text: '（本当に？）' },
+  ];
+  const s = [
+    { start: 0, end: 3000, text: '(Sniff)\nRight,' },
+    { start: 4000, end: 6000, text: 'Really?' },
+  ];
+  const out = mergeCues(p, s);
+  assert.strictEqual(out[0].text, 'そ… そうよね 私 もう30だしね\n(Sniff) Right,');
+  assert.strictEqual(out[1].text, '（本当に？）\nReally?');
 });
 
 ok('Fusión: línea EN sin JP se conserva sola', () => {
