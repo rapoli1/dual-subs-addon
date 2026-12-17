@@ -5,7 +5,13 @@
 // Uso: node test/jimaku.test.js   (o npm test)
 
 const assert = require('assert');
-const { pickJimakuFile, jimakuEnabled, findSubtitle } = require('../lib/sources');
+const {
+  pickJimakuFile,
+  jimakuEnabled,
+  findSubtitle,
+  getAnilistId,
+  getTitles,
+} = require('../lib/sources');
 
 let passed = 0;
 async function ok(name, fn) {
@@ -68,11 +74,23 @@ const NOT_A_SUB = { name: 'notas.txt', url: 'https://jimaku.cc/files/notas.txt',
     assert.strictEqual(pick.url, FANSUB_SRT.url);
   });
 
-  await ok('pickJimakuFile evita "Has Mistakes" si hay alternativa limpia', () => {
-    const pick = pickJimakuFile([MISTAKES_SRT, MISTAKES_ASS, FANSUB_ASS], 1, 10);
+  await ok('pickJimakuFile evita "Has Mistakes" incluso si es Netflix ja[cc] .srt', () => {
+    const mistakesNetflix = {
+      name: 'Show.S01E10.WEBRip.Netflix.ja[cc] (Has Mistakes).srt',
+      url: 'https://jimaku.cc/files/mistakes-nf.srt',
+      size: 90000,
+    };
+    const pick = pickJimakuFile([MISTAKES_SRT, MISTAKES_ASS, mistakesNetflix, FANSUB_ASS], 1, 10);
     assert.strictEqual(pick.url, FANSUB_ASS.url);
     const pick2 = pickJimakuFile([MISTAKES_ASS, FANSUB_SRT], 1, 10);
     assert.strictEqual(pick2.url, FANSUB_SRT.url);
+  });
+
+  await ok('pickJimakuFile descarta S01 cuando pedimos temporada 2 y acepta 5.srt', () => {
+    assert.strictEqual(pickJimakuFile([NETFLIX_SRT], 2, 10), null);
+    const singleDigit = { name: '5.srt', url: 'https://jimaku.cc/files/5.srt', size: 12000 };
+    const pick = pickJimakuFile([singleDigit], 1, 5);
+    assert.strictEqual(pick && pick.url, singleDigit.url);
   });
 
   await ok('pickJimakuFile usa "Has Mistakes" si es lo único que hay', () => {
@@ -223,6 +241,84 @@ const NOT_A_SUB = { name: 'notas.txt', url: 'https://jimaku.cc/files/notas.txt',
         );
       } finally {
         stub.restore();
+      }
+    });
+
+    await ok('getAnilistId resuelve temporada 2 vía SEQUEL y no devuelve T1 si no existe T2', async () => {
+      const realFetch = global.fetch;
+      global.fetch = async (url, opts = {}) => {
+        const u = String(url);
+        if (u.includes('/tt0000020.json')) {
+          return fakeRes({ json: { meta: { name: 'Two Season Show' } } });
+        }
+        if (u.includes('/tt0000021.json')) {
+          return fakeRes({ json: { meta: { name: 'One Season Only' } } });
+        }
+        if (u === 'https://graphql.anilist.co') {
+          const body = String(opts.body || '');
+          if (body.includes('Two Season Show')) {
+            return fakeRes({
+              json: {
+                data: {
+                  Media: {
+                    id: 10001,
+                    title: { romaji: 'Two Season Show' },
+                    relations: {
+                      edges: [
+                        { relationType: 'SEQUEL', node: { id: 10002, type: 'ANIME', format: 'TV' } },
+                      ],
+                    },
+                  },
+                },
+              },
+            });
+          }
+          // One Season Only: AniList devuelve siempre el mismo id de T1 en fallback difuso.
+          return fakeRes({
+            json: {
+              data: {
+                Media: { id: 20001, title: { romaji: 'One Season Only' }, relations: { edges: [] } },
+              },
+            },
+          });
+        }
+        throw new Error(`URL no simulada: ${u}`);
+      };
+      try {
+        assert.strictEqual(await getAnilistId('series', 'tt0000020', 1), 10001);
+        assert.strictEqual(await getAnilistId('series', 'tt0000020', 2), 10002);
+        assert.strictEqual(await getAnilistId('series', 'tt0000021', 1), 20001);
+        assert.strictEqual(await getAnilistId('series', 'tt0000021', 2), null);
+      } finally {
+        global.fetch = realFetch;
+      }
+    });
+
+    await ok('getAnilistId reintenta AniList si falló temporalmente en getTitles', async () => {
+      const realFetch = global.fetch;
+      let anilistCalls = 0;
+      global.fetch = async (url) => {
+        const u = String(url);
+        if (u.includes('/tt0000030.json')) {
+          return fakeRes({ json: { meta: { name: 'Flaky AniList Show' } } });
+        }
+        if (u === 'https://graphql.anilist.co') {
+          anilistCalls++;
+          if (anilistCalls === 1) return fakeRes({ status: 503, text: 'busy' });
+          return fakeRes({
+            json: { data: { Media: { id: 30001, title: { romaji: 'Flaky AniList Show' } } } },
+          });
+        }
+        throw new Error(`URL no simulada: ${u}`);
+      };
+      try {
+        const titles = await getTitles('series', 'tt0000030');
+        assert.deepStrictEqual(titles, ['Flaky AniList Show']);
+        const id = await getAnilistId('series', 'tt0000030', 1);
+        assert.strictEqual(id, 30001);
+        assert.strictEqual(anilistCalls, 2);
+      } finally {
+        global.fetch = realFetch;
       }
     });
   } finally {
