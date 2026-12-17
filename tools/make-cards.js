@@ -51,25 +51,36 @@ function readCuesFromFile(file) {
 }
 
 async function cuesById(rawId, lang) {
-  const { findSubtitle, getTitles } = require('../lib/sources');
-  const parts = String(rawId).split(':');
-  const imdbId = parts[0];
-  const isSeries = parts.length >= 3;
-  const ctx = {
-    type: isSeries ? 'series' : 'movie',
-    imdbId,
-    season: isSeries ? Number(parts[1]) : null,
-    episode: isSeries ? Number(parts[2]) : null,
-  };
-  const [jp, second, titles] = await Promise.all([
+  const { findSubtitle, getTitles, getKitsuInfo } = require('../lib/sources');
+  const { parseStremioId } = require('../lib/handler');
+  const raw = String(rawId);
+  const isKitsu = raw.startsWith('kitsu:');
+  const parts = raw.split(':');
+  const type = isKitsu
+    ? parts.length >= 3
+      ? 'series'
+      : 'movie'
+    : parts.length >= 3
+      ? 'series'
+      : 'movie';
+  const { imdbId, kitsuId, season, episode } = parseStremioId(type, raw);
+  const ctx = { type, imdbId, kitsuId, season, episode };
+  const [jp, second, metaTitles] = await Promise.all([
     findSubtitle('ja', ctx),
     findSubtitle(lang, ctx),
-    getTitles(ctx.type, imdbId).catch(() => []),
+    kitsuId
+      ? getKitsuInfo(kitsuId)
+          .then((k) => (k ? k.titles : []))
+          .catch(() => [])
+      : getTitles(type, imdbId).catch(() => []),
   ]);
-  const titleBase = sanitizeTag((titles && titles[0]) || imdbId);
-  const epSuffix = isSeries
-    ? `_s${String(ctx.season).padStart(2, '0')}e${String(ctx.episode).padStart(2, '0')}`
-    : '';
+  const titleBase = sanitizeTag((metaTitles && metaTitles[0]) || kitsuId || imdbId);
+  const epSuffix =
+    episode !== null && episode !== undefined
+      ? season !== null && season !== undefined
+        ? `_s${String(season).padStart(2, '0')}e${String(episode).padStart(2, '0')}`
+        : `_e${String(episode).padStart(2, '0')}`
+      : '';
   return { jp, second, autoTag: `${titleBase}${epSuffix}` };
 }
 

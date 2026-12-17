@@ -7,10 +7,12 @@
 const assert = require('assert');
 const {
   pickJimakuFile,
+  pickOsQueryMatch,
   jimakuEnabled,
   findSubtitle,
   getAnilistId,
   getTitles,
+  getKitsuInfo,
 } = require('../lib/sources');
 
 let passed = 0;
@@ -319,6 +321,145 @@ const NOT_A_SUB = { name: 'notas.txt', url: 'https://jimaku.cc/files/notas.txt',
         assert.strictEqual(anilistCalls, 2);
       } finally {
         global.fetch = realFetch;
+      }
+    });
+
+    await ok('pickOsQueryMatch filtra por título y episodio en búsquedas por query', () => {
+      const items = [
+        {
+          attributes: {
+            download_count: 500,
+            feature_details: {
+              parent_title: 'Unrelated Show',
+              season_number: 1,
+              episode_number: 7,
+            },
+            files: [{ file_id: 111 }],
+          },
+        },
+        {
+          attributes: {
+            download_count: 50,
+            feature_details: {
+              parent_title: 'Even the Student Council Has Its Holes!',
+              season_number: 1,
+              episode_number: 8,
+            },
+            files: [{ file_id: 222 }],
+          },
+        },
+        {
+          attributes: {
+            download_count: 40,
+            feature_details: {
+              parent_title: 'Even the Student Council Has Its Holes!',
+              season_number: 1,
+              episode_number: 7,
+            },
+            files: [{ file_id: 333 }],
+          },
+        },
+      ];
+      const fid = pickOsQueryMatch(
+        items,
+        ['Even the Student Council Has Its Holes!', 'Seitokai ni mo Ana wa Aru!'],
+        null,
+        7
+      );
+      assert.strictEqual(fid, 333);
+    });
+
+    await ok('Kitsu ID resuelve AniList -> Jimaku (JP) y OpenSubtitles por título (EN)', async () => {
+      process.env.JIMAKU_API_KEY = 'llave-de-prueba';
+      process.env.OPENSUBTITLES_API_KEY = 'os-key-prueba';
+      const realFetch = global.fetch;
+      const calls = [];
+      const EN_SRT = '1\n00:00:01,000 --> 00:00:03,000\nKomaro and ramen.\n';
+      const NETFLIX_EP7 = {
+        name: '生徒会にも穴はある!.S01E07.WEBRip.Netflix.ja[cc].srt',
+        url: 'https://jimaku.cc/files/netflix07.srt',
+        size: 48000,
+      };
+      global.fetch = async (url, opts = {}) => {
+        const u = String(url);
+        calls.push(u);
+        if (u.startsWith('https://kitsu.io/api/edge/anime/49877')) {
+          return fakeRes({
+            json: {
+              data: {
+                id: '49877',
+                type: 'anime',
+                attributes: {
+                  canonicalTitle: 'Seitokai ni mo Ana wa Aru!',
+                  titles: {
+                    en: 'Even the Student Council Has Its Holes!',
+                    en_jp: 'Seitokai ni mo Ana wa Aru!',
+                    ja_jp: '生徒会にも穴はある！',
+                  },
+                },
+              },
+              included: [
+                {
+                  type: 'mappings',
+                  attributes: { externalSite: 'anilist/anime', externalId: '191656' },
+                },
+              ],
+            },
+          });
+        }
+        if (u.startsWith('https://kitsunekko.net/')) return fakeRes({ text: KK_ROOT_HTML });
+        if (u.includes('jimaku.cc/api/entries/search')) {
+          return fakeRes({
+            json: [{ id: 12682, anilist_id: 191656, name: 'Seitokai ni mo Ana wa Aru!' }],
+          });
+        }
+        if (u.includes('jimaku.cc/api/entries/12682/files')) {
+          return fakeRes({ json: [NETFLIX_EP7] });
+        }
+        if (u === NETFLIX_EP7.url) return fakeRes({ text: JP_SRT });
+        if (u.startsWith('https://api.opensubtitles.com/api/v1/subtitles?')) {
+          assert.ok(u.includes('query=Even+the+Student+Council'), `query esperada, llegó: ${u}`);
+          assert.ok(u.includes('episode_number=7'));
+          return fakeRes({
+            json: {
+              data: [
+                {
+                  attributes: {
+                    download_count: 100,
+                    feature_details: {
+                      parent_title: 'Even the Student Council Has Its Holes!',
+                      season_number: 1,
+                      episode_number: 7,
+                    },
+                    files: [{ file_id: 777 }],
+                  },
+                },
+              ],
+            },
+          });
+        }
+        if (u === 'https://api.opensubtitles.com/api/v1/download' && opts.method === 'POST') {
+          return fakeRes({
+            json: { link: 'https://dl.opensubtitles.test/ep7.srt', file_name: 'ep7.srt' },
+          });
+        }
+        if (u === 'https://dl.opensubtitles.test/ep7.srt') return fakeRes({ text: EN_SRT });
+        throw new Error(`URL no simulada: ${u}`);
+      };
+      try {
+        const info = await getKitsuInfo('49877');
+        assert.strictEqual(info.anilistId, 191656);
+        const ctx = { type: 'anime', imdbId: null, kitsuId: '49877', season: null, episode: 7 };
+        const [jp, en] = await Promise.all([findSubtitle('ja', ctx), findSubtitle('en', ctx)]);
+        assert.strictEqual(jp && jp.source, 'jimaku');
+        assert.strictEqual(jp.cues.length, 2);
+        assert.strictEqual(en && en.source, 'opensubtitles');
+        assert.strictEqual(en.cues[0].text, 'Komaro and ramen.');
+        // Kitsu se cachea y solo se llama una vez.
+        assert.strictEqual(calls.filter((c) => c.includes('kitsu.io')).length, 1);
+      } finally {
+        global.fetch = realFetch;
+        delete process.env.OPENSUBTITLES_API_KEY;
       }
     });
   } finally {

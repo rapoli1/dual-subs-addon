@@ -315,9 +315,32 @@ function callHandler(url, headers = {}) {
 
   const manifest = await callHandler('/api/index.js?path=/manifest.json');
   assert.strictEqual(manifest.status, 200);
-  assert.strictEqual(JSON.parse(manifest.body).id, 'community.dualsubs.jpen.casero');
+  const manifestJson = JSON.parse(manifest.body);
+  assert.strictEqual(manifestJson.id, 'community.dualsubs.jpen.casero');
+  assert.ok(manifestJson.idPrefixes.includes('kitsu'));
+  assert.ok(manifestJson.types.includes('anime'));
   passed++;
-  console.log('ok - Handler resuelve rewrite de Vercel con ?path=/manifest.json');
+  console.log('ok - Handler resuelve rewrite de Vercel y declara soporte kitsu/anime');
+
+  assert.deepStrictEqual(handler.parseStremioId('series', 'kitsu:49877:7'), {
+    imdbId: null,
+    kitsuId: '49877',
+    season: null,
+    episode: 7,
+  });
+  assert.deepStrictEqual(handler.parseStremioId('anime', 'kitsu:49877'), {
+    imdbId: null,
+    kitsuId: '49877',
+    season: null,
+    episode: null,
+  });
+  const kitsuSub = await callHandler('/subtitles/anime/kitsu%3A49877%3A7.json', {
+    host: 'localhost:7000',
+  });
+  assert.strictEqual(kitsuSub.status, 200);
+  assert.ok(JSON.parse(kitsuSub.body).subtitles[0].url.includes('/file/anime/kitsu%3A49877%3A7/'));
+  passed++;
+  console.log('ok - Handler acepta /subtitles/anime/kitsu:49877:7.json y parsea Kitsu IDs');
 
   const prevKey = process.env.OPENSUBTITLES_API_KEY;
   try {

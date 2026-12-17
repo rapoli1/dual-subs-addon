@@ -1,6 +1,6 @@
 # Dual Subs JP+EN — addon casero para Nuvio/Stremio
 
-Addon que solo sirve el recurso `subtitles` (películas y series). Cuando un título se reproduce, busca el subtítulo en japonés y el de inglés (o español), los alinea por solape de tiempos y devuelve un solo archivo SRT con el japonés arriba y el otro idioma abajo.
+Addon que solo sirve el recurso `subtitles` (películas, series y anime, tanto por ID de IMDb `tt…` como de Kitsu `kitsu:…`). Cuando un título se reproduce, busca el subtítulo en japonés y el de inglés (o español), los alinea por solape de tiempos y devuelve un solo archivo SRT con el japonés arriba y el otro idioma abajo.
 
 ## Fuentes y las llaves
 
@@ -37,8 +37,9 @@ Manifest local: `http://localhost:7000/manifest.json`
 # Desde dos archivos de subtítulos que ya tengas:
 node tools/make-cards.js --jp frieren-jp.srt --en frieren-en.srt
 
-# O por id de IMDb, reutilizando las fuentes del addon:
+# O por id de IMDb o Kitsu, reutilizando las fuentes del addon:
 node tools/make-cards.js --id tt22248376:1:1          # Frieren S1E1, JP+EN
+node tools/make-cards.js --id kitsu:49877:7           # anime por Kitsu ID, JP+EN
 node tools/make-cards.js --id tt0816692 --lang es     # película, JP+ES
 node tools/make-cards.js --id tt22248376:1:1 --count 15
 node tools/make-cards.js --id tt22248376:1:1 --tag frieren_s01e01
@@ -67,7 +68,7 @@ Al reproducir un título con `OPENSUBTITLES_API_KEY` configurada, aparecen dos o
 
 - `api/index.js` — entrada serverless de Vercel.
 - `lib/handler.js` — rutas del protocolo Stremio (`/manifest.json`, `/subtitles/...`, `/file/...`), CORS abierto y caché del resultado fusionado.
-- `lib/sources.js` — búsqueda de títulos (Cinemeta, con AniList como extra para el título en romaji y el id de AniList), Kitsunekko (listados HTML, zips incluidos), Jimaku (API por id de AniList) y OpenSubtitles.
+- `lib/sources.js` — búsqueda de títulos y mapeos (Cinemeta, AniList y Kitsu), Kitsunekko (listados HTML, zips incluidos), Jimaku (API por id de AniList) y OpenSubtitles (por IMDb o por título cuando viene de Kitsu).
 - `lib/subs.js` — parsers SRT/VTT/ASS, lector ZIP mínimo, decodificación UTF-8/Shift-JIS y la fusión por solape de tiempos.
 - Sin dependencias de npm: solo la librería estándar de Node ≥ 18.
 
