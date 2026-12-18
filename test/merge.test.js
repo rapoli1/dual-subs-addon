@@ -252,16 +252,21 @@ ok('Salida SRT bien formada', () => {
 
 // --- Auto-offset -------------------------------------------------------------
 
-ok('estimateOffsetMs detecta un desfase constante de -2400 ms y no toca pistas sincronizadas', () => {
+ok('estimateOffsetMs detecta desfases de -2.4 s y +43.2 s y no toca pistas sincronizadas', () => {
   const mkCues = (shift, jitter = 0) =>
     Array.from({ length: 25 }, (_, i) => {
-      const start = 10000 + i * 5500 + shift + ((i % 3) - 1) * jitter;
+      const start = 60000 + i * 5500 + shift + ((i % 3) - 1) * jitter;
       return { start, end: start + 2200, text: `line ${i}` };
     });
   const baseJp = mkCues(0);
   const shiftedEn = mkCues(2400, 80); // EN va 2.4 s tarde -> requiere -2400 ms
   const off = estimateOffsetMs(baseJp, shiftedEn);
   assert.ok(Math.abs(off - -2400) <= 100, `offset detectado: ${off}`);
+
+  // Desfase largo típico de anime clásico con intro/logo distinto (p. ej. Sailor Moon: +43.2 s).
+  const earlyEn = mkCues(-43200, 80);
+  const bigOff = estimateOffsetMs(baseJp, earlyEn);
+  assert.ok(Math.abs(bigOff - 43200) <= 100, `offset largo detectado: ${bigOff}`);
 
   const syncedEn = mkCues(0, 120);
   assert.strictEqual(estimateOffsetMs(baseJp, syncedEn), 0);
