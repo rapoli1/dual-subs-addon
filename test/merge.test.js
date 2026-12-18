@@ -215,18 +215,21 @@ ok('Fusión: aplana saltos internos a 2 líneas anchas y quita etiquetas de habl
     { start: 4000, end: 6000, text: '（フリーレン）\n王都が見えてきたね' },
     { start: 7000, end: 9000, text: '\u200E（有栖）\nうん\n（こまろ）\nえっ' },
     { start: 10000, end: 12000, text: '（本当に？）' },
+    { start: 13000, end: 15000, text: '（育子(いくこ)）うさぎ！　遅刻するわよ！' },
   ];
   const s = [
     { start: 0, end: 3000, text: '(Sniff)\nRight,' },
     { start: 4000, end: 6000, text: 'The capital is in sight.' },
     { start: 7000, end: 9000, text: 'Yeah / Huh?' },
     { start: 10000, end: 12000, text: 'Really?' },
+    { start: 13000, end: 15000, text: 'Usagi, you will be late!' },
   ];
   const out = mergeCues(p, s);
   assert.strictEqual(out[0].text, 'そ… そうよね 私 もう30だしね\n(Sniff) Right,');
   assert.strictEqual(out[1].text, '王都が見えてきたね\nThe capital is in sight.');
   assert.strictEqual(out[2].text, 'うん えっ\nYeah / Huh?');
   assert.strictEqual(out[3].text, '（本当に？）\nReally?');
+  assert.strictEqual(out[4].text, 'うさぎ！　遅刻するわよ！\nUsagi, you will be late!');
 
   const italic = mergeCues([p[1]], [s[1]], { secondaryStyle: 'italic' });
   assert.strictEqual(italic[0].text, '王都が見えてきたね\n<i>The capital is in sight.</i>');

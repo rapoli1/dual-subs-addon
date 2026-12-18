@@ -417,6 +417,27 @@ const NOT_A_SUB = { name: 'notas.txt', url: 'https://jimaku.cc/files/notas.txt',
         7
       );
       assert.strictEqual(fid, 333);
+
+      // No debe mezclar "Sailor Moon" con "Sailor Moon Crystal".
+      const smOnly = pickOsQueryMatch(
+        [
+          {
+            attributes: {
+              download_count: 900,
+              feature_details: {
+                parent_title: 'Sailor Moon Crystal',
+                season_number: 3,
+                episode_number: 1,
+              },
+              files: [{ file_id: 999 }],
+            },
+          },
+        ],
+        ['Sailor Moon'],
+        3,
+        1
+      );
+      assert.strictEqual(smOnly, null);
     });
 
     await ok('Kitsu ID resuelve AniList -> Jimaku (JP) y OpenSubtitles por título (EN)', async () => {
