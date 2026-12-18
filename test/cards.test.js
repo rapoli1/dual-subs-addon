@@ -9,6 +9,7 @@ const {
   matchPatterns,
   selectCards,
   cardsToTsv,
+  buildAnkiConnectNotes,
   formatTime,
 } = require('../lib/cards');
 
@@ -169,6 +170,22 @@ ok('cardsToTsv trae la cabecera de Anki (5 columnas), español y etiqueta de epi
   assert.ok(tsvEs.includes('#columns:Japonés\tEspañol\tTiempo\tGramática\tEtiquetas'));
   const esRows = tsvEs.trim().split('\n').slice(4);
   assert.ok(esRows.every((r) => r.split('\t')[4].includes('frieren_s01e01')));
+});
+
+ok('buildAnkiConnectNotes arma notas Basic con metadatos HTML escapados y tags', () => {
+  const notes = buildAnkiConnectNotes(cards.slice(0, 2), {
+    deck: 'Anime JP',
+    extraTags: ['Frieren S01E01'],
+  });
+  assert.strictEqual(notes.length, 2);
+  assert.strictEqual(notes[0].deckName, 'Anime JP');
+  assert.strictEqual(notes[0].modelName, 'Basic');
+  assert.strictEqual(notes[0].options.allowDuplicate, false);
+  assert.strictEqual(notes[0].fields.Front, cards[0].jp);
+  assert.ok(notes[0].fields.Back.includes(cards[0].en));
+  assert.ok(notes[0].fields.Back.includes('<small>'));
+  assert.ok(notes[0].tags.includes('dual_subs'));
+  assert.ok(notes[0].tags.includes('frieren_s01e01'));
 });
 
 ok('formatTime formatea m:ss y h:mm:ss', () => {

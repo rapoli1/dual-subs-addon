@@ -7,7 +7,9 @@
 const assert = require('assert');
 const {
   pickJimakuFile,
+  pickOsV3Sub,
   pickOsQueryMatch,
+  buildFribbIndex,
   jimakuEnabled,
   findSubtitle,
   getAnilistId,
@@ -207,7 +209,7 @@ const NOT_A_SUB = { name: 'notas.txt', url: 'https://jimaku.cc/files/notas.txt',
       }
     });
 
-    await ok('findSubtitle cae a Jimaku si Kitsunekko no tiene la serie', async () => {
+    await ok('findSubtitle prioriza Jimaku sobre Kitsunekko cuando hay JIMAKU_API_KEY', async () => {
       process.env.JIMAKU_API_KEY = 'llave-de-prueba';
       const stub = installFetchStub();
       try {
@@ -223,8 +225,55 @@ const NOT_A_SUB = { name: 'notas.txt', url: 'https://jimaku.cc/files/notas.txt',
         const searchCall = stub.calls.find((c) => c.url.includes('/entries/search'));
         assert.ok(searchCall, 'debió buscar la entrada por anilist_id');
         assert.strictEqual(searchCall.headers.Authorization, 'llave-de-prueba');
+        assert.strictEqual(
+          stub.calls.some((c) => c.url.startsWith('https://kitsunekko.net/')),
+          false,
+          'no debió scrapear Kitsunekko si Jimaku ya resolvió'
+        );
       } finally {
         stub.restore();
+      }
+    });
+
+    await ok('Jimaku también soporta películas (type: movie)', async () => {
+      process.env.JIMAKU_API_KEY = 'llave-de-prueba';
+      const realFetch = global.fetch;
+      const MOVIE_SRT = {
+        name: 'Your.Name.WEBRip.Netflix.ja[cc].srt',
+        url: 'https://jimaku.cc/files/yourname.srt',
+        size: 80000,
+      };
+      global.fetch = async (url) => {
+        const u = String(url);
+        if (u.includes('/meta/movie/tt5311514.json')) {
+          return fakeRes({ json: { meta: { name: 'Your Name.' } } });
+        }
+        if (u === 'https://graphql.anilist.co') {
+          return fakeRes({
+            json: { data: { Media: { id: 21519, title: { romaji: 'Kimi no Na wa.' } } } },
+          });
+        }
+        if (u.includes('jimaku.cc/api/entries/search?anilist_id=21519')) {
+          return fakeRes({ json: [{ id: 555, anilist_id: 21519, name: 'Kimi no Na wa.' }] });
+        }
+        if (u === 'https://jimaku.cc/api/entries/555/files') {
+          return fakeRes({ json: [MOVIE_SRT] });
+        }
+        if (u === MOVIE_SRT.url) return fakeRes({ text: JP_SRT });
+        throw new Error(`URL no simulada: ${u}`);
+      };
+      try {
+        const found = await findSubtitle('ja', {
+          type: 'movie',
+          imdbId: 'tt5311514',
+          season: null,
+          episode: null,
+        });
+        assert.ok(found);
+        assert.strictEqual(found.source, 'jimaku');
+        assert.strictEqual(found.cues.length, 2);
+      } finally {
+        global.fetch = realFetch;
       }
     });
 
@@ -523,6 +572,88 @@ const NOT_A_SUB = { name: 'notas.txt', url: 'https://jimaku.cc/files/notas.txt',
         assert.strictEqual(await getSeasonOffset('series', 'tt0000041', 2), 12);
         // Si T2 tiene episodes: null en AniList, T3 aborta y devuelve 0 sin adivinar.
         assert.strictEqual(await getSeasonOffset('series', 'tt0000041', 3), 0);
+      } finally {
+        global.fetch = realFetch;
+      }
+    });
+
+    await ok('buildFribbIndex mapea imdb_id (string o arreglo) y kitsu_id a anilist_id', () => {
+      const idx = buildFribbIndex([
+        {
+          anilist_id: 191656,
+          kitsu_id: 49877,
+          imdb_id: ['tt43650242'],
+          season: { tmdb: 1, tvdb: 1 },
+        },
+        {
+          anilist_id: 740,
+          kitsu_id: 1002,
+          imdb_id: 'tt0103369',
+          season: { tmdb: 2 },
+        },
+      ]);
+      assert.deepStrictEqual(idx.byKitsu.get('49877'), {
+        anilistId: 191656,
+        imdbId: 'tt43650242',
+        season: 1,
+      });
+      assert.strictEqual(idx.byImdb.get('tt0103369')[0].anilistId, 740);
+      assert.strictEqual(idx.byImdb.get('tt0103369')[0].season, 2);
+    });
+
+    await ok('pickOsV3Sub y findSubtitle obtienen EN vía opensubtitles-v3 sin API key', async () => {
+      const picked = pickOsV3Sub(
+        [
+          {
+            lang: 'eng',
+            url: 'https://subs.test/hi.srt',
+            subtitleFileName: 'Show.S01E01.HI.srt',
+            SubEncoding: 'UTF-8',
+          },
+          {
+            lang: 'eng',
+            url: 'https://subs.test/nf.srt',
+            subtitleFileName: 'Show.S01E01.WEBRip.NF.en.srt',
+            SubEncoding: 'UTF-8',
+          },
+        ],
+        'en'
+      );
+      assert.strictEqual(picked.url, 'https://subs.test/nf.srt');
+
+      const realFetch = global.fetch;
+      delete process.env.OPENSUBTITLES_API_KEY;
+      global.fetch = async (url) => {
+        const u = String(url);
+        if (u.includes('opensubtitles-v3.strem.io/subtitles/series/tt9999999%3A1%3A1.json')) {
+          return fakeRes({
+            json: {
+              subtitles: [
+                {
+                  lang: 'eng',
+                  url: 'https://subs.test/v3-en.srt',
+                  subtitleFileName: 'Show.S01E01.WEBRip.NF.en.srt',
+                  SubEncoding: 'UTF-8',
+                },
+              ],
+            },
+          });
+        }
+        if (u === 'https://subs.test/v3-en.srt') {
+          return fakeRes({ text: '1\n00:00:01,000 --> 00:00:03,000\nHello from v3!\n' });
+        }
+        throw new Error(`URL no simulada: ${u}`);
+      };
+      try {
+        const found = await findSubtitle('en', {
+          type: 'series',
+          imdbId: 'tt9999999',
+          season: 1,
+          episode: 1,
+        });
+        assert.ok(found);
+        assert.strictEqual(found.source, 'opensubtitles-v3');
+        assert.strictEqual(found.cues[0].text, 'Hello from v3!');
       } finally {
         global.fetch = realFetch;
       }

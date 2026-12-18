@@ -4,19 +4,23 @@ Addon que solo sirve el recurso `subtitles` (películas, series y anime, tanto p
 
 ## Fuentes y las llaves
 
-Orden de búsqueda del japonés: **Kitsunekko → Jimaku → OpenSubtitles**. El inglés/español sale de OpenSubtitles.
+- **Japonés:** **Jimaku** (si hay `JIMAKU_API_KEY`; series, anime y películas) → **Kitsunekko** (sin llave) → **OpenSubtitles v3** (sin llave) → **OpenSubtitles API** (si hay `OPENSUBTITLES_API_KEY`).
+- **Inglés / español:** **OpenSubtitles v3** (addon público de Stremio, gratis y sin cuota diaria de 20/día) → **OpenSubtitles API** como respaldo (incluye búsqueda por título cuando Kitsu no enlaza IMDb).
 
-- **Japonés de anime: Kitsunekko, sin llave.** Kitsunekko ya solo aloja subtítulos en japonés (su directorio en inglés desapareció), así que sin llave el addon sirve el japonés solo en anime, y nada en el resto.
-- **Japonés de anime en emisión: Jimaku.** [jimaku.cc](https://jimaku.cc) es un repositorio de subtítulos japoneses indexado por id de AniList; cubre series en emisión que Kitsunekko aún no tiene, con pistas de closed captions ripeadas de Netflix JP / ABEMA. Necesita la variable `JIMAKU_API_KEY`: la llave es gratis, se genera en tu página de cuenta de jimaku.cc ([jimaku.cc/account](https://jimaku.cc/account)) tras registrarte. Sin la variable, Jimaku se salta en silencio. En esta versión solo se usa para **series** (películas no).
-  - Por episodio suele haber varias pistas JP de cortes distintos; el addon prefiere `.srt` sobre `.ass`, los rips de streaming (Netflix/ABEMA, `ja[cc]`) sobre extracciones fansub, y evita los marcados "Has Mistakes" si hay alternativa.
-- **Inglés/español y todo lo demás: OpenSubtitles.** Necesita una cuenta gratis de OpenSubtitles y su API key. Sin login de usuario el límite anónimo suele ser menor (5–10/día); si además agregas `OPENSUBTITLES_USERNAME` y `OPENSUBTITLES_PASSWORD`, el addon hace `/login` (JWT cacheado) para aprovechar las **20 descargas/día** de la cuenta gratis. Además cachea en memoria el archivo fusionado y las descargas para no gastar cuota de más.
-- Las credenciales van **solo** como variables de entorno en el hosting. Nunca en el código ni en el repo:
+- **Jimaku ([jimaku.cc](https://jimaku.cc)):** repositorio de subtítulos japoneses indexado por `anilist_id` (con rips `ja[cc]` de Netflix JP / ABEMA muy bien sincronizados con WebRips). Necesita `JIMAKU_API_KEY` (gratis en [jimaku.cc/account](https://jimaku.cc/account)). Sin la variable, se salta en silencio.
+  - Prefiere `.srt` sobre `.ass`, rips de streaming (`Netflix`/`ABEMA`/`ja[cc]`) sobre fansub, y evita archivos marcados `"Has Mistakes"` si hay alternativa limpia.
+- **Kitsunekko (sin llave):** respaldo ideal para anime clásico o series que no estén en Jimaku.
+- **Mapeos automáticos:** usa `Fribb/anime-lists` (sin llave, cargado en modo *lazy*) para enlazar IMDb ↔ AniList ↔ Kitsu, y opcionalmente `TMDB_API_KEY` si Cinemeta no tiene ficha para un IMDb ID.
+- **Estilo visual de la traducción:** por defecto el segundo idioma (EN/ES) va en cursiva (`<i>…</i>`) para diferenciarlo del japonés. Puedes cambiarlo con `DUAL_SUBS_STYLE` (`italic`, `color` para gris suave + cursiva, o `plain` sin etiquetas).
+- Las variables de entorno van **solo** en el hosting. Nunca en el código ni en el repo:
 
 | Variable | Para qué | Obligatoria |
 |---|---|---|
-| `OPENSUBTITLES_API_KEY` | Inglés/español (y respaldo de japonés) vía OpenSubtitles | Recomendada |
-| `OPENSUBTITLES_USERNAME` + `OPENSUBTITLES_PASSWORD` | Login de OpenSubtitles: cuota completa de 20 descargas/día | Opcional |
-| `JIMAKU_API_KEY` | Japonés de anime en emisión vía Jimaku (solo series) | Opcional |
+| `JIMAKU_API_KEY` | Japonés de anime (series y películas) vía Jimaku como fuente principal | Recomendada |
+| `OPENSUBTITLES_API_KEY` | Respaldo de OpenSubtitles API y búsqueda por título para Kitsu | Opcional |
+| `OPENSUBTITLES_USERNAME` + `OPENSUBTITLES_PASSWORD` | Login de OpenSubtitles API: cuota completa de 20 descargas/día | Opcional |
+| `TMDB_API_KEY` | Respaldo automático de títulos si Cinemeta devuelve vacío | Opcional |
+| `DUAL_SUBS_STYLE` | Estilo de la línea secundaria en `.srt`: `italic` (default), `color` o `plain` | Opcional |
 
 Limitación de fondo: los subtítulos JP y EN se producen por separado, así que a veces no dicen exactamente lo mismo. Es el mismo límite que tiene Dual Subs.
 
@@ -43,9 +47,12 @@ node tools/make-cards.js --id kitsu:49877:7           # anime por Kitsu ID, JP+E
 node tools/make-cards.js --id tt0816692 --lang es     # película, JP+ES
 node tools/make-cards.js --id tt22248376:1:1 --count 15
 node tools/make-cards.js --id tt22248376:1:1 --tag frieren_s01e01
+
+# O enviar directo a Anki vía AnkiConnect (sin importar TSV a mano):
+node tools/make-cards.js --id tt22248376:1:1 --anki --deck "Anime JP"
 ```
 
-Por defecto añade automáticamente una etiqueta de episodio (derivada del título o del nombre de archivo) junto con `dual_subs` y los patrones gramaticales, y corrige desfases constantes entre las dos pistas antes de emparejar. En el modo por id, el japonés de anime sale de Kitsunekko sin llave; el segundo idioma necesita `OPENSUBTITLES_API_KEY` en el entorno, igual que el addon. Son tarjetas de texto: el audio de la línea y la captura de escena no salen de los subtítulos (eso necesita el archivo de video).
+Por defecto añade automáticamente una etiqueta de episodio (derivada del título o del nombre de archivo) junto con `dual_subs` y los patrones gramaticales, y corrige desfases constantes entre las dos pistas antes de emparejar. Con `--anki` inserta las notas directo en Anki usando AnkiConnect (complemento `2055492159`, omitiendo duplicadas). Son tarjetas de texto: el audio de la línea y la captura de escena no salen de los subtítulos (eso necesita el archivo de video).
 
 ## Desplegar en Vercel (Hobby)
 
@@ -62,14 +69,14 @@ En Nuvio (o Stremio), ve a Addons → instalar por URL y pega:
 https://<tu-proyecto>.vercel.app/manifest.json
 ```
 
-Al reproducir un título con `OPENSUBTITLES_API_KEY` configurada, aparecen dos opciones diferenciadas del addon: **English** (`dual-jp-en`, JP+EN) y **Spanish** (`dual-jp-es`, JP+ES). Sin llave, aparece una sola pista **Japanese** (JP de anime vía Kitsunekko).
+Al reproducir un título aparecen dos opciones diferenciadas del addon: **English** (`dual-jp-en`, JP+EN) y **Spanish** (`dual-jp-es`, JP+ES), incluso sin configurar llaves externas (vía Kitsunekko + OpenSubtitles v3).
 
 ## Cómo está hecho
 
 - `api/index.js` — entrada serverless de Vercel.
-- `lib/handler.js` — rutas del protocolo Stremio (`/manifest.json`, `/subtitles/...`, `/file/...`), CORS abierto y caché del resultado fusionado.
-- `lib/sources.js` — búsqueda de títulos y mapeos (Cinemeta, AniList y Kitsu), Kitsunekko (listados HTML, zips incluidos), Jimaku (API por id de AniList) y OpenSubtitles (por IMDb o por título cuando viene de Kitsu).
-- `lib/subs.js` — parsers SRT/VTT/ASS, lector ZIP mínimo, decodificación UTF-8/Shift-JIS y la fusión por solape de tiempos.
+- `lib/handler.js` — rutas del protocolo Stremio (`/manifest.json`, `/subtitles/...`, `/file/...`), CORS abierto, caché en memoria y cabeceras `s-maxage` para el Edge CDN de Vercel.
+- `lib/sources.js` — metadatos y mapeos (Cinemeta, TMDB opcional, Fribb `anime-lists`, AniList y Kitsu), Jimaku, Kitsunekko, OpenSubtitles v3 (sin cuota) y OpenSubtitles API, con timeouts cortos por fuente pensados para Vercel Hobby.
+- `lib/subs.js` — parsers SRT/VTT/ASS, lector ZIP mínimo, decodificación UTF-8/UTF-16/Shift-JIS, aplanado a 1 línea por idioma, limpieza de etiquetas de hablante JP, auto-offset, anti-parpadeo y estilo visual de la traducción.
 - Sin dependencias de npm: solo la librería estándar de Node ≥ 18.
 
 ## Notas

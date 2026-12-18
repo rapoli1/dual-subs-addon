@@ -14,18 +14,28 @@
 //   node tools/make-cards.js --id tt0816692 --lang es
 //
 // Opciones:
-//   --count N    tarjetas a generar (default 10)
-//   --lang en|es segundo idioma en el modo --id (default en)
-//   --tag TAG    etiqueta de episodio/serie en Anki (default: derivada del título o archivo)
-//   --out FILE   archivo TSV de salida (default: tarjetas-<id o 'episodio'>.tsv)
+//   --count N       tarjetas a generar (default 10)
+//   --lang en|es    segundo idioma en el modo --id (default en)
+//   --tag TAG       etiqueta de episodio/serie en Anki (default: derivada del título o archivo)
+//   --out FILE      archivo TSV de salida (default: tarjetas-<id o 'episodio'>.tsv)
+//   --anki          envía las tarjetas directo a Anki vía AnkiConnect (sin importar TSV a mano)
+//   --deck NOMBRE   mazo destino para --anki (default: "Dual Subs")
+//   --model NOMBRE  tipo de nota para --anki (default: "Basic")
+//   --anki-url URL  endpoint de AnkiConnect (default: $ANKICONNECT_URL o http://127.0.0.1:8765)
 //
-// El TSV se importa en Anki con Archivo → Importar; las columnas ya vienen
-// declaradas en la cabecera del archivo.
+// El TSV se importa en Anki con Archivo → Importar; con --anki se insertan directo
+// si tienes Anki abierto con el complemento AnkiConnect (código 2055492159).
 
 const fs = require('fs');
 const path = require('path');
 const { parseSubtitles, decodeSubtitleBuffer, alignSecondaryCues } = require('../lib/subs');
-const { alignPairs, selectCards, cardsToTsv, sanitizeTag } = require('../lib/cards');
+const {
+  alignPairs,
+  selectCards,
+  cardsToTsv,
+  buildAnkiConnectNotes,
+  sanitizeTag,
+} = require('../lib/cards');
 
 function parseArgs(argv) {
   const args = {};
@@ -84,6 +94,35 @@ async function cuesById(rawId, lang) {
   return { jp, second, autoTag: `${titleBase}${epSuffix}` };
 }
 
+async function ankiInvoke(url, action, params = {}) {
+  let res;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, version: 6, params }),
+    });
+  } catch (err) {
+    throw new Error(
+      `No pude conectar con AnkiConnect en ${url} (${err.message}). ` +
+        'Abre Anki en tu computadora y verifica que el addon AnkiConnect (2055492159) esté instalado.'
+    );
+  }
+  if (!res.ok) throw new Error(`AnkiConnect respondió HTTP ${res.status}`);
+  const json = await res.json();
+  if (json.error) throw new Error(`AnkiConnect (${action}): ${json.error}`);
+  return json.result;
+}
+
+async function pushToAnkiConnect(cards, { deck, model, url, extraTags }) {
+  await ankiInvoke(url, 'createDeck', { deck });
+  const notes = buildAnkiConnectNotes(cards, { deck, model, extraTags });
+  const ids = await ankiInvoke(url, 'addNotes', { notes });
+  const added = (ids || []).filter(Boolean).length;
+  const skipped = notes.length - added;
+  return { added, skipped };
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const count = Math.max(1, Number(args.count) || 10);
@@ -139,12 +178,7 @@ async function main() {
   }
 
   const episodeTag = sanitizeTag(args.tag || autoTag);
-  const out = args.out || `tarjetas-${label}.tsv`;
-  fs.writeFileSync(
-    out,
-    cardsToTsv(cards, { lang, extraTags: episodeTag ? [episodeTag] : [] }),
-    'utf8'
-  );
+  const extraTags = episodeTag ? [episodeTag] : [];
 
   if (offsetMs) {
     console.log(`Desfase JP↔${lang.toUpperCase()} corregido automáticamente: ${offsetMs > 0 ? '+' : ''}${offsetMs} ms`);
@@ -156,7 +190,30 @@ async function main() {
     const tag = c.patterns.length ? ` [${c.patterns[0]}]` : '';
     console.log(`  ${c.jp}${tag}`);
   }
-  console.log(`Archivo: ${out} — impórtalo en Anki con Archivo → Importar.`);
+
+  if (args.anki) {
+    const deck = typeof args.deck === 'string' ? args.deck : 'Dual Subs';
+    const model = typeof args.model === 'string' ? args.model : 'Basic';
+    const ankiUrl =
+      (typeof args['anki-url'] === 'string' && args['anki-url']) ||
+      process.env.ANKICONNECT_URL ||
+      'http://127.0.0.1:8765';
+    const { added, skipped } = await pushToAnkiConnect(cards, {
+      deck,
+      model,
+      url: ankiUrl,
+      extraTags,
+    });
+    console.log(
+      `AnkiConnect (${deck}): ${added} tarjetas añadidas${skipped ? `, ${skipped} omitidas por duplicadas` : ''}.`
+    );
+  }
+
+  if (!args.anki || args.out) {
+    const out = args.out || `tarjetas-${label}.tsv`;
+    fs.writeFileSync(out, cardsToTsv(cards, { lang, extraTags }), 'utf8');
+    console.log(`Archivo: ${out} — impórtalo en Anki con Archivo → Importar.`);
+  }
 }
 
 main().catch((err) => {

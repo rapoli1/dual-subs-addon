@@ -227,6 +227,14 @@ ok('Fusión: aplana saltos internos a 2 líneas anchas y quita etiquetas de habl
   assert.strictEqual(out[1].text, '王都が見えてきたね\nThe capital is in sight.');
   assert.strictEqual(out[2].text, 'うん えっ\nYeah / Huh?');
   assert.strictEqual(out[3].text, '（本当に？）\nReally?');
+
+  const italic = mergeCues([p[1]], [s[1]], { secondaryStyle: 'italic' });
+  assert.strictEqual(italic[0].text, '王都が見えてきたね\n<i>The capital is in sight.</i>');
+  const colored = mergeCues([p[1]], [s[1]], { secondaryStyle: 'color' });
+  assert.strictEqual(
+    colored[0].text,
+    '王都が見えてきたね\n<font color="#D0D0D0"><i>The capital is in sight.</i></font>'
+  );
 });
 
 ok('Fusión: línea EN sin JP se conserva sola', () => {
@@ -393,12 +401,14 @@ function callHandler(url, headers = {}) {
 
   const manifest = await callHandler('/api/index.js?path=/manifest.json');
   assert.strictEqual(manifest.status, 200);
+  assert.ok(manifest.headers['Cache-Control'].includes('s-maxage=3600'));
   const manifestJson = JSON.parse(manifest.body);
   assert.strictEqual(manifestJson.id, 'community.dualsubs.jpen.casero');
+  assert.strictEqual(manifestJson.version, '1.2.0');
   assert.ok(manifestJson.idPrefixes.includes('kitsu'));
   assert.ok(manifestJson.types.includes('anime'));
   passed++;
-  console.log('ok - Handler resuelve rewrite de Vercel y declara soporte kitsu/anime');
+  console.log('ok - Handler resuelve rewrite de Vercel, s-maxage y declara soporte kitsu/anime');
 
   assert.deepStrictEqual(handler.parseStremioId('series', 'kitsu:49877:7'), {
     imdbId: null,
@@ -425,19 +435,12 @@ function callHandler(url, headers = {}) {
     delete process.env.OPENSUBTITLES_API_KEY;
     const noKey = await callHandler('/subtitles/series/tt22248376:1:1.json', { host: 'localhost:7000' });
     const subsNoKey = JSON.parse(noKey.body).subtitles;
-    assert.strictEqual(subsNoKey.length, 1);
-    assert.strictEqual(subsNoKey[0].lang, 'jpn');
-
-    process.env.OPENSUBTITLES_API_KEY = 'dummy-key';
-    const withKey = await callHandler('/subtitles/series/tt22248376:1:1.json', { host: 'localhost:7000' });
-    const subsWithKey = JSON.parse(withKey.body).subtitles;
-    assert.strictEqual(subsWithKey.length, 2);
     assert.deepStrictEqual(
-      subsWithKey.map((s) => s.lang),
+      subsNoKey.map((s) => s.lang),
       ['eng', 'spa']
     );
     passed++;
-    console.log('ok - Handler diferencia idiomas (eng/spa con llave, jpn sin llave)');
+    console.log('ok - Handler ofrece pistas eng/spa incluso sin OPENSUBTITLES_API_KEY (vía OpenSubtitles v3)');
   } finally {
     if (prevKey === undefined) delete process.env.OPENSUBTITLES_API_KEY;
     else process.env.OPENSUBTITLES_API_KEY = prevKey;
