@@ -12,6 +12,7 @@ const {
   findSubtitle,
   getAnilistId,
   getTitles,
+  getSeasonOffset,
   getKitsuInfo,
 } = require('../lib/sources');
 
@@ -460,6 +461,70 @@ const NOT_A_SUB = { name: 'notas.txt', url: 'https://jimaku.cc/files/notas.txt',
       } finally {
         global.fetch = realFetch;
         delete process.env.OPENSUBTITLES_API_KEY;
+      }
+    });
+
+    await ok('getSeasonOffset suma temporadas desde Cinemeta meta.videos y cae a AniList SEQUEL si falta', async () => {
+      const realFetch = global.fetch;
+      global.fetch = async (url, opts = {}) => {
+        const u = String(url);
+        if (u.includes('/tt0000040.json')) {
+          const videos = [
+            ...Array.from({ length: 46 }, (_, i) => ({ season: 1, episode: i + 1 })),
+            ...Array.from({ length: 43 }, (_, i) => ({ season: 2, episode: i + 1 })),
+            ...Array.from({ length: 38 }, (_, i) => ({ season: 3, episode: i + 1 })),
+          ];
+          return fakeRes({ json: { meta: { name: 'Mock Sailor Moon', videos } } });
+        }
+        if (u.includes('/tt0000041.json')) {
+          // Cinemeta sin videos -> cae a cadena SEQUEL de AniList.
+          return fakeRes({ json: { meta: { name: 'Chain Only Anime' } } });
+        }
+        if (u === 'https://graphql.anilist.co') {
+          const body = JSON.parse(String(opts.body || '{}'));
+          const vars = body.variables || {};
+          if (vars.search === 'Mock Sailor Moon') {
+            return fakeRes({ json: { data: { Media: { id: 40001, title: { romaji: 'Mock Sailor Moon' } } } } });
+          }
+          if (vars.search === 'Chain Only Anime') {
+            return fakeRes({ json: { data: { Media: { id: 41001, title: { romaji: 'Chain Only Anime' } } } } });
+          }
+          if (vars.id === 41001) {
+            return fakeRes({
+              json: {
+                data: {
+                  Media: {
+                    id: 41001,
+                    episodes: 12,
+                    relations: {
+                      edges: [{ relationType: 'SEQUEL', node: { id: 41002, type: 'ANIME', format: 'TV', episodes: null } }],
+                    },
+                  },
+                },
+              },
+            });
+          }
+          if (vars.id === 41002) {
+            return fakeRes({
+              json: {
+                data: {
+                  Media: { id: 41002, episodes: null, relations: { edges: [] } },
+                },
+              },
+            });
+          }
+        }
+        throw new Error(`URL no simulada: ${u}`);
+      };
+      try {
+        assert.strictEqual(await getSeasonOffset('series', 'tt0000040', 1), 0);
+        assert.strictEqual(await getSeasonOffset('series', 'tt0000040', 2), 46);
+        assert.strictEqual(await getSeasonOffset('series', 'tt0000040', 3), 89);
+        assert.strictEqual(await getSeasonOffset('series', 'tt0000041', 2), 12);
+        // Si T2 tiene episodes: null en AniList, T3 aborta y devuelve 0 sin adivinar.
+        assert.strictEqual(await getSeasonOffset('series', 'tt0000041', 3), 0);
+      } finally {
+        global.fetch = realFetch;
       }
     });
   } finally {

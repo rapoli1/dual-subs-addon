@@ -20,6 +20,7 @@ const {
 const {
   episodeScore,
   pickBestFile,
+  selectKitsunekkoPick,
   kkBuildFileEntry,
   kkRankFolders,
 } = require('../lib/sources');
@@ -263,12 +264,23 @@ ok('estimateOffsetMs detecta un desfase constante de -2400 ms y no toca pistas s
 
 // --- Kitsunekko: matching de episodios, packs ZIP y URLs HTML ----------------
 
-ok('episodeScore detecta - 05, [05], 第05話 y packs ZIP de temporada', () => {
+ok('episodeScore detecta - 05, [05], 第05話, 3 dígitos y packs ZIP con temporada explícita', () => {
   assert.ok(episodeScore('[SubsPlease] Frieren - 05 [1080p].ass', 1, 5) >= 78);
   assert.ok(episodeScore('Frieren [05] WebRip.srt', 1, 5) >= 78);
   assert.ok(episodeScore('葬送のフリーレン 第05話.srt', 1, 5) >= 85);
+  assert.ok(episodeScore('Sailor_Moon_001.srt', 1, 1) >= 78);
+  assert.ok(episodeScore('Sailor_Moon_047.srt', null, 47) >= 78);
+  assert.strictEqual(episodeScore('.timedS1E01.srt', 2, 1), -1);
   assert.strictEqual(episodeScore('Frieren (01-28).zip', 1, 5), 40);
   assert.strictEqual(episodeScore('Frieren - 02.zip', 1, 5), -1);
+  assert.strictEqual(
+    episodeScore('Bishoujo Senshi Sailor Moon Crystal S2 (01-13) (Webrip).zip', 2, 1),
+    90
+  );
+  assert.strictEqual(
+    episodeScore('Bishoujo Senshi Sailor Moon Crystal S1 (01-13) (Webrip).zip', 2, 1),
+    -1
+  );
   const picked = pickBestFile(
     [
       { name: 'Frieren - 02.zip' },
@@ -278,6 +290,43 @@ ok('episodeScore detecta - 05, [05], 第05話 y packs ZIP de temporada', () => {
     5
   );
   assert.strictEqual(picked.name, 'Frieren (01-28).zip');
+});
+
+ok('selectKitsunekkoPick usa episodio absoluto en carpeta plana, respeta S2 explícito y carpetas por temporada', () => {
+  // Sailor Moon 1992 (carpeta plana 001..200): S2E1 -> 047
+  const smFiles = [{ name: 'Sailor_Moon_001.srt' }, { name: 'Sailor_Moon_047.srt' }];
+  const smPick = selectKitsunekkoPick(smFiles, 'Sailor_Moon', 2, 1, 47);
+  assert.strictEqual(smPick.pick.name, 'Sailor_Moon_047.srt');
+  assert.strictEqual(smPick.pickEpisode, 47);
+
+  // Sailor Moon 1992 (solo zip 1-200): S2E1 -> zip con pickEpisode=47
+  const smZip = [{ name: 'Sailor Moon 1-200.zip' }];
+  const smZipPick = selectKitsunekkoPick(smZip, 'Sailor_Moon', 2, 1, 47);
+  assert.strictEqual(smZipPick.pick.name, 'Sailor Moon 1-200.zip');
+  assert.strictEqual(smZipPick.pickEpisode, 47);
+
+  // Crystal (carpeta plana con packs S1/S2/S3 + sueltos 01..26): S2E1 -> S2 (01-13).zip
+  const crystalFiles = [
+    { name: 'Bishoujo Senshi Sailor Moon Crystal S1 (01-13) (Webrip).zip' },
+    { name: 'Bishoujo Senshi Sailor Moon Crystal S2 (01-13) (Webrip).zip' },
+    { name: '[Kamigami] Sailor Moon Crystal - 01.ass' },
+    { name: '[Kamigami] Sailor Moon Crystal - 27.ass' },
+  ];
+  const crPick = selectKitsunekkoPick(
+    crystalFiles,
+    'Bishoujo Senshi Sailor Moon Crystal',
+    2,
+    1,
+    27
+  );
+  assert.strictEqual(crPick.pick.name, 'Bishoujo Senshi Sailor Moon Crystal S2 (01-13) (Webrip).zip');
+  assert.strictEqual(crPick.pickEpisode, 1);
+
+  // Carpeta ya etiquetada con temporada (Jujutsu Kaisen 2nd Season): mantiene numeración relativa
+  const jjkFiles = [{ name: 'JJK - 01.srt' }, { name: 'JJK - 25.srt' }];
+  const jjkPick = selectKitsunekkoPick(jjkFiles, 'Jujutsu Kaisen 2nd Season', 2, 1, 25);
+  assert.strictEqual(jjkPick.pick.name, 'JJK - 01.srt');
+  assert.strictEqual(jjkPick.pickEpisode, 1);
 });
 
 ok('kkBuildFileEntry decodifica entidades HTML y evita doble-encoding', () => {
@@ -290,13 +339,22 @@ ok('kkBuildFileEntry decodifica entidades HTML y evita doble-encoding', () => {
   assert.ok(e2.url.includes('Spice%20%26%20Wolf'));
 });
 
-ok('kkRankFolders prioriza la carpeta de la temporada pedida con respaldo', () => {
+ok('kkRankFolders prioriza la carpeta de la temporada pedida, conserva S2 y descarta spin-offs por tokens', () => {
   const folders = ['Sousou no Frieren', 'Sousou no Frieren 2nd Season', 'Other Anime'];
   const s2 = kkRankFolders(folders, ['Sousou no Frieren'], 2);
   assert.strictEqual(s2[0], 'Sousou no Frieren 2nd Season');
   assert.strictEqual(s2[1], 'Sousou no Frieren');
   const s1 = kkRankFolders(folders, ['Sousou no Frieren'], 1);
   assert.strictEqual(s1[0], 'Sousou no Frieren');
+
+  const sm = kkRankFolders(
+    ['Sailor_Moon', 'Bishoujo Senshi Sailor Moon Crystal', 'Sailor Moon S2'],
+    ['Sailor Moon'],
+    2
+  );
+  assert.strictEqual(sm[0], 'Sailor Moon S2');
+  assert.ok(sm.includes('Sailor_Moon'));
+  assert.ok(!sm.includes('Bishoujo Senshi Sailor Moon Crystal'));
 });
 
 // --- Handler: errores sin caché, idiomas diferenciados y rewrite de Vercel ---
