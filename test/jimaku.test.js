@@ -541,6 +541,8 @@ const NOT_A_SUB = { name: 'notas.txt', url: 'https://jimaku.cc/files/notas.txt',
         imdbId: null,
         kitsuId: null,
         anilistId: '191656',
+        malId: null,
+        tmdbId: null,
         season: null,
         episode: 7,
       });
@@ -548,6 +550,8 @@ const NOT_A_SUB = { name: 'notas.txt', url: 'https://jimaku.cc/files/notas.txt',
         imdbId: null,
         kitsuId: null,
         anilistId: '191656',
+        malId: null,
+        tmdbId: null,
         season: 2,
         episode: 7,
       });
@@ -555,6 +559,8 @@ const NOT_A_SUB = { name: 'notas.txt', url: 'https://jimaku.cc/files/notas.txt',
         imdbId: null,
         kitsuId: null,
         anilistId: '191656',
+        malId: null,
+        tmdbId: null,
         season: null,
         episode: null,
       });
@@ -563,6 +569,8 @@ const NOT_A_SUB = { name: 'notas.txt', url: 'https://jimaku.cc/files/notas.txt',
         imdbId: null,
         kitsuId: '49877',
         anilistId: null,
+        malId: null,
+        tmdbId: null,
         season: null,
         episode: 7,
       });
@@ -570,6 +578,8 @@ const NOT_A_SUB = { name: 'notas.txt', url: 'https://jimaku.cc/files/notas.txt',
         imdbId: 'tt43650242',
         kitsuId: null,
         anilistId: null,
+        malId: null,
+        tmdbId: null,
         season: 1,
         episode: 7,
       });
@@ -745,11 +755,13 @@ const NOT_A_SUB = { name: 'notas.txt', url: 'https://jimaku.cc/files/notas.txt',
       }
     });
 
-    await ok('buildFribbIndex mapea imdb_id (string o arreglo) y kitsu_id a anilist_id', () => {
+    await ok('buildFribbIndex mapea imdb_id, kitsu_id, anilist_id, mal_id y themoviedb_id', () => {
       const idx = buildFribbIndex([
         {
           anilist_id: 191656,
           kitsu_id: 49877,
+          mal_id: 61578,
+          themoviedb_id: { tv: 283938 },
           imdb_id: ['tt43650242'],
           season: { tmdb: 1, tvdb: 1 },
         },
@@ -765,6 +777,10 @@ const NOT_A_SUB = { name: 'notas.txt', url: 'https://jimaku.cc/files/notas.txt',
         imdbId: 'tt43650242',
         season: 1,
       });
+      assert.strictEqual(idx.byMal.get('61578').anilistId, 191656);
+      assert.strictEqual(idx.byMal.get('61578').imdbId, 'tt43650242');
+      assert.strictEqual(idx.byTmdb.get('283938')[0].anilistId, 191656);
+      assert.strictEqual(idx.byTmdb.get('283938')[0].imdbId, 'tt43650242');
       assert.strictEqual(idx.byImdb.get('tt0103369')[0].anilistId, 740);
       assert.strictEqual(idx.byImdb.get('tt0103369')[0].season, 2);
     });

@@ -412,17 +412,21 @@ function callHandler(url, headers = {}, method = 'GET') {
   assert.ok(manifest.headers['Cache-Control'].includes('s-maxage=3600'));
   const manifestJson = JSON.parse(manifest.body);
   assert.strictEqual(manifestJson.id, 'community.dualsubs.jpen.casero');
-  assert.strictEqual(manifestJson.version, '1.2.1');
+  assert.strictEqual(manifestJson.version, '1.2.2');
   assert.ok(manifestJson.idPrefixes.includes('kitsu'));
   assert.ok(manifestJson.idPrefixes.includes('anilist'));
+  assert.ok(manifestJson.idPrefixes.includes('mal'));
+  assert.ok(manifestJson.idPrefixes.includes('tmdb'));
   assert.ok(manifestJson.types.includes('anime'));
   passed++;
-  console.log('ok - Handler resuelve rewrite de Vercel, s-maxage y declara soporte kitsu/anime');
+  console.log('ok - Handler resuelve rewrite de Vercel, s-maxage y declara soporte kitsu/anilist/mal/tmdb');
 
   assert.deepStrictEqual(handler.parseStremioId('series', 'kitsu:49877:7'), {
     imdbId: null,
     kitsuId: '49877',
     anilistId: null,
+    malId: null,
+    tmdbId: null,
     season: null,
     episode: 7,
   });
@@ -430,16 +434,39 @@ function callHandler(url, headers = {}, method = 'GET') {
     imdbId: null,
     kitsuId: '49877',
     anilistId: null,
+    malId: null,
+    tmdbId: null,
     season: null,
     episode: null,
+  });
+  assert.deepStrictEqual(handler.parseStremioId('series', 'mal:61578:7'), {
+    imdbId: null,
+    kitsuId: null,
+    anilistId: null,
+    malId: '61578',
+    tmdbId: null,
+    season: null,
+    episode: 7,
+  });
+  assert.deepStrictEqual(handler.parseStremioId('series', 'tmdb:283938:1:7'), {
+    imdbId: null,
+    kitsuId: null,
+    anilistId: null,
+    malId: null,
+    tmdbId: '283938',
+    season: 1,
+    episode: 7,
   });
   const kitsuSub = await callHandler('/subtitles/anime/kitsu%3A49877%3A7.json', {
     host: 'localhost:7000',
   });
   assert.strictEqual(kitsuSub.status, 200);
-  assert.ok(JSON.parse(kitsuSub.body).subtitles[0].url.includes('/file/anime/kitsu%3A49877%3A7/'));
+  const kitsuBody = JSON.parse(kitsuSub.body).subtitles;
+  assert.ok(kitsuBody[0].url.includes('/file/anime/kitsu%3A49877%3A7/'));
+  assert.strictEqual(kitsuBody[0].label, 'Dual EN+JP');
+  assert.strictEqual(kitsuBody[1].label, 'Dual ES+JP');
   passed++;
-  console.log('ok - Handler acepta /subtitles/anime/kitsu:49877:7.json y parsea Kitsu IDs');
+  console.log('ok - Handler acepta /subtitles/anime/kitsu:49877:7.json, parsea Kitsu/MAL/TMDB y envía label');
 
   const extraSlash = await callHandler(
     '/subtitles/series/tt22248376:1:1/videoHash=abc&filename=Season%201%2F100%bad.mkv.json',
