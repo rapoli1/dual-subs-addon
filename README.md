@@ -1,6 +1,6 @@
 # Dual Subs JP+EN — addon casero para Nuvio/Stremio
 
-Addon que solo sirve el recurso `subtitles` (películas, series y anime, tanto por ID de IMDb `tt…` como de Kitsu `kitsu:…`). Cuando un título se reproduce, busca el subtítulo en japonés y el de inglés (o español), los alinea por solape de tiempos y devuelve un solo archivo SRT con el japonés arriba y el otro idioma abajo.
+Addon que solo sirve el recurso `subtitles` (películas, series y anime, tanto por ID de IMDb `tt…` como de Kitsu `kitsu:…`). Cuando un título se reproduce, busca el subtítulo en japonés y el de inglés (o español), los alinea por solape de tiempos y devuelve un solo archivo SRT con el otro idioma arriba y el japonés abajo.
 
 ## Fuentes y las llaves
 

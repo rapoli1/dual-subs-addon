@@ -182,16 +182,16 @@ ok('Fusión: anti-parpadeo absorbe micro-segmentos y deja 7 bloques limpios', ()
   assert.strictEqual(merged.length, 7);
   assert.strictEqual(merged[0].start, 1000);
   assert.strictEqual(merged[0].end, 3000);
-  assert.strictEqual(merged[0].text, "行くぞ。\nLet's go.");
+  assert.strictEqual(merged[0].text, "Let's go.\n行くぞ。");
 });
 
 ok('Fusión: una línea EN que abarca dos JP aparece en ambas', () => {
   const segJp2 = merged.find(
-    (c) => c.start === 3400 && c.text === "待って、まだ準備ができていない。\nWait, I'm not ready yet."
+    (c) => c.start === 3400 && c.text === "Wait, I'm not ready yet.\n待って、まだ準備ができていない。"
   );
   assert.ok(segJp2);
   const segJp3 = merged.find(
-    (c) => c.start === 6000 && c.text === "大丈夫、すぐ戻るよ。\nWait, I'm not ready yet."
+    (c) => c.start === 6000 && c.text === "Wait, I'm not ready yet.\n大丈夫、すぐ戻るよ。"
   );
   assert.ok(segJp3, 'la EN larga también acompaña a la tercera JP');
 });
@@ -206,7 +206,7 @@ ok('Fusión: conserva cues simultáneos de la misma pista, aplana a 1 línea por
   const out = mergeCues(p, s);
   const mid = out.find((c) => c.start === 1000 && c.end === 3000);
   assert.ok(mid);
-  assert.strictEqual(mid.text, '看板 おはよう\nGood morning');
+  assert.strictEqual(mid.text, 'Good morning\n看板 おはよう');
 });
 
 ok('Fusión: aplana saltos internos a 2 líneas anchas y quita etiquetas de hablante JP', () => {
@@ -225,18 +225,18 @@ ok('Fusión: aplana saltos internos a 2 líneas anchas y quita etiquetas de habl
     { start: 13000, end: 15000, text: 'Usagi, you will be late!' },
   ];
   const out = mergeCues(p, s);
-  assert.strictEqual(out[0].text, 'そ… そうよね 私 もう30だしね\n(Sniff) Right,');
-  assert.strictEqual(out[1].text, '王都が見えてきたね\nThe capital is in sight.');
-  assert.strictEqual(out[2].text, 'うん えっ\nYeah / Huh?');
-  assert.strictEqual(out[3].text, '（本当に？）\nReally?');
-  assert.strictEqual(out[4].text, 'うさぎ！　遅刻するわよ！\nUsagi, you will be late!');
+  assert.strictEqual(out[0].text, '(Sniff) Right,\nそ… そうよね 私 もう30だしね');
+  assert.strictEqual(out[1].text, 'The capital is in sight.\n王都が見えてきたね');
+  assert.strictEqual(out[2].text, 'Yeah / Huh?\nうん えっ');
+  assert.strictEqual(out[3].text, 'Really?\n（本当に？）');
+  assert.strictEqual(out[4].text, 'Usagi, you will be late!\nうさぎ！　遅刻するわよ！');
 
   const italic = mergeCues([p[1]], [s[1]], { secondaryStyle: 'italic' });
-  assert.strictEqual(italic[0].text, '王都が見えてきたね\n<i>The capital is in sight.</i>');
+  assert.strictEqual(italic[0].text, '<i>The capital is in sight.</i>\n王都が見えてきたね');
   const colored = mergeCues([p[1]], [s[1]], { secondaryStyle: 'color' });
   assert.strictEqual(
     colored[0].text,
-    '王都が見えてきたね\n<font color="#D0D0D0"><i>The capital is in sight.</i></font>'
+    '<font color="#D0D0D0"><i>The capital is in sight.</i></font>\n王都が見えてきたね'
   );
 });
 
@@ -248,7 +248,7 @@ ok('Fusión: línea EN sin JP se conserva sola', () => {
 
 ok('Salida SRT bien formada', () => {
   const srt = cuesToSrt(merged);
-  assert.ok(srt.startsWith("1\n00:00:01,000 --> 00:00:03,000\n行くぞ。\nLet's go."));
+  assert.ok(srt.startsWith("1\n00:00:01,000 --> 00:00:03,000\nLet's go.\n行くぞ。"));
   const reparsed = parseSubtitles(srt, 'out.srt');
   assert.strictEqual(reparsed.length, merged.length);
 });
