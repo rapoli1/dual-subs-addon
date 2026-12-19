@@ -412,8 +412,9 @@ function callHandler(url, headers = {}) {
   assert.ok(manifest.headers['Cache-Control'].includes('s-maxage=3600'));
   const manifestJson = JSON.parse(manifest.body);
   assert.strictEqual(manifestJson.id, 'community.dualsubs.jpen.casero');
-  assert.strictEqual(manifestJson.version, '1.2.0');
+  assert.strictEqual(manifestJson.version, '1.2.1');
   assert.ok(manifestJson.idPrefixes.includes('kitsu'));
+  assert.ok(manifestJson.idPrefixes.includes('anilist'));
   assert.ok(manifestJson.types.includes('anime'));
   passed++;
   console.log('ok - Handler resuelve rewrite de Vercel, s-maxage y declara soporte kitsu/anime');
@@ -421,12 +422,14 @@ function callHandler(url, headers = {}) {
   assert.deepStrictEqual(handler.parseStremioId('series', 'kitsu:49877:7'), {
     imdbId: null,
     kitsuId: '49877',
+    anilistId: null,
     season: null,
     episode: 7,
   });
   assert.deepStrictEqual(handler.parseStremioId('anime', 'kitsu:49877'), {
     imdbId: null,
     kitsuId: '49877',
+    anilistId: null,
     season: null,
     episode: null,
   });

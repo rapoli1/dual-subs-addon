@@ -16,7 +16,9 @@ const {
   getTitles,
   getSeasonOffset,
   getKitsuInfo,
+  getAnilistInfo,
 } = require('../lib/sources');
+const handler = require('../lib/handler');
 
 let passed = 0;
 async function ok(name, fn) {
@@ -531,6 +533,150 @@ const NOT_A_SUB = { name: 'notas.txt', url: 'https://jimaku.cc/files/notas.txt',
       } finally {
         global.fetch = realFetch;
         delete process.env.OPENSUBTITLES_API_KEY;
+      }
+    });
+
+    await ok('parseStremioId entiende IDs de AniList (episodio, temporada+episodio y película)', () => {
+      assert.deepStrictEqual(handler.parseStremioId('series', 'anilist:191656:7'), {
+        imdbId: null,
+        kitsuId: null,
+        anilistId: '191656',
+        season: null,
+        episode: 7,
+      });
+      assert.deepStrictEqual(handler.parseStremioId('anime', 'anilist:191656:2:7'), {
+        imdbId: null,
+        kitsuId: null,
+        anilistId: '191656',
+        season: 2,
+        episode: 7,
+      });
+      assert.deepStrictEqual(handler.parseStremioId('movie', 'anilist:191656'), {
+        imdbId: null,
+        kitsuId: null,
+        anilistId: '191656',
+        season: null,
+        episode: null,
+      });
+      // Los formatos previos no cambian.
+      assert.deepStrictEqual(handler.parseStremioId('series', 'kitsu:49877:7'), {
+        imdbId: null,
+        kitsuId: '49877',
+        anilistId: null,
+        season: null,
+        episode: 7,
+      });
+      assert.deepStrictEqual(handler.parseStremioId('series', 'tt43650242:1:7'), {
+        imdbId: 'tt43650242',
+        kitsuId: null,
+        anilistId: null,
+        season: 1,
+        episode: 7,
+      });
+    });
+
+    await ok('AniList ID resuelve Jimaku directo (JP) y EN vía IMDb de Fribb', async () => {
+      process.env.JIMAKU_API_KEY = 'llave-de-prueba';
+      delete process.env.OPENSUBTITLES_API_KEY;
+      const realFetch = global.fetch;
+      const calls = [];
+      const DIRECT_EP7 = {
+        name: 'Anilist Direct Show.S01E07.WEBRip.Netflix.ja[cc].srt',
+        url: 'https://jimaku.cc/files/direct07.srt',
+        size: 48000,
+      };
+      const EN_SRT = '1\n00:00:01,000 --> 00:00:03,000\nKomaro and ramen.\n';
+      global.fetch = async (url, opts = {}) => {
+        const u = String(url);
+        calls.push(u);
+        if (u.startsWith('https://cdn.jsdelivr.net/gh/Fribb/anime-lists')) {
+          return fakeRes({
+            json: [
+              {
+                anilist_id: 177777,
+                kitsu_id: 77777,
+                imdb_id: ['tt7777777'],
+                season: { tmdb: 1, tvdb: 1 },
+              },
+            ],
+          });
+        }
+        if (u === 'https://v3-cinemeta.strem.io/meta/series/tt7777777.json') {
+          return fakeRes({ json: { meta: { name: 'Anilist Direct Show' } } });
+        }
+        if (u === 'https://graphql.anilist.co') {
+          return fakeRes({
+            json: {
+              data: {
+                Media: {
+                  id: 177777,
+                  title: {
+                    romaji: 'Anilist Direct Show',
+                    english: 'Anilist Direct Show',
+                    native: 'アニリスト',
+                  },
+                  synonyms: [],
+                },
+              },
+            },
+          });
+        }
+        if (u.startsWith('https://kitsunekko.net/')) return fakeRes({ text: KK_ROOT_HTML });
+        if (u.includes('jimaku.cc/api/entries/search')) {
+          return fakeRes({
+            json: [{ id: 777, anilist_id: 177777, name: 'Anilist Direct Show' }],
+          });
+        }
+        if (u.includes('jimaku.cc/api/entries/777/files')) {
+          return fakeRes({ json: [DIRECT_EP7] });
+        }
+        if (u === DIRECT_EP7.url) return fakeRes({ text: JP_SRT });
+        if (u.includes('opensubtitles-v3.strem.io/subtitles/series/tt7777777%3A1%3A7.json')) {
+          return fakeRes({
+            json: {
+              subtitles: [
+                {
+                  lang: 'eng',
+                  url: 'https://subs.test/anilist-en.srt',
+                  subtitleFileName: 'AnilistDirectShow.S01E07.WEBRip.NF.en.srt',
+                  SubEncoding: 'UTF-8',
+                },
+              ],
+            },
+          });
+        }
+        if (u === 'https://subs.test/anilist-en.srt') return fakeRes({ text: EN_SRT });
+        throw new Error(`URL no simulada: ${u}`);
+      };
+      try {
+        const info = await getAnilistInfo(177777, 'series');
+        assert.ok(info, 'getAnilistInfo debió resolver vía Fribb');
+        assert.strictEqual(info.anilistId, 177777);
+        assert.strictEqual(info.imdbId, 'tt7777777');
+        assert.strictEqual(info.kitsuId, '77777');
+        assert.ok(info.titles.includes('Anilist Direct Show'));
+
+        const ctx = {
+          type: 'series',
+          imdbId: null,
+          kitsuId: null,
+          anilistId: '177777',
+          season: 1,
+          episode: 7,
+        };
+        const [jp, en] = await Promise.all([findSubtitle('ja', ctx), findSubtitle('en', ctx)]);
+        assert.strictEqual(jp && jp.source, 'jimaku');
+        assert.strictEqual(jp.cues.length, 2);
+        assert.strictEqual(en && en.source, 'opensubtitles-v3');
+        assert.strictEqual(en.cues[0].text, 'Komaro and ramen.');
+        assert.ok(
+          calls.some(
+            (c) => c.includes('jimaku.cc/api/entries/search') && c.includes('anilist_id=177777')
+          ),
+          'Jimaku debió buscarse con el AniList ID del cliente'
+        );
+      } finally {
+        global.fetch = realFetch;
       }
     });
 
