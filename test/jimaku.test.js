@@ -649,11 +649,12 @@ const NOT_A_SUB = { name: 'notas.txt', url: 'https://jimaku.cc/files/notas.txt',
         throw new Error(`URL no simulada: ${u}`);
       };
       try {
-        const info = await getAnilistInfo(177777, 'series');
+        const info = await getAnilistInfo(177777, 'anime');
         assert.ok(info, 'getAnilistInfo debió resolver vía Fribb');
         assert.strictEqual(info.anilistId, 177777);
         assert.strictEqual(info.imdbId, 'tt7777777');
         assert.strictEqual(info.kitsuId, '77777');
+        assert.strictEqual(info.season, 1);
         assert.ok(info.titles.includes('Anilist Direct Show'));
 
         const ctx = {

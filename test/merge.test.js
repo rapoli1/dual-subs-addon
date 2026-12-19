@@ -375,7 +375,7 @@ ok('kkRankFolders prioriza la carpeta de la temporada pedida, conserva S2 y desc
 
 // --- Handler: errores sin caché, idiomas diferenciados y rewrite de Vercel ---
 
-function callHandler(url, headers = {}) {
+function callHandler(url, headers = {}, method = 'GET') {
   return new Promise((resolve) => {
     const res = {
       status: 0,
@@ -386,11 +386,11 @@ function callHandler(url, headers = {}) {
         this.headers = h;
       },
       end(b) {
-        this.body = b || '';
+        this.body = b ? (Buffer.isBuffer(b) ? b.toString('utf8') : String(b)) : '';
         resolve(this);
       },
     };
-    handler({ method: 'GET', url, headers }, res);
+    handler({ method, url, headers }, res);
   });
 }
 
@@ -440,6 +440,19 @@ function callHandler(url, headers = {}) {
   assert.ok(JSON.parse(kitsuSub.body).subtitles[0].url.includes('/file/anime/kitsu%3A49877%3A7/'));
   passed++;
   console.log('ok - Handler acepta /subtitles/anime/kitsu:49877:7.json y parsea Kitsu IDs');
+
+  const extraSlash = await callHandler(
+    '/subtitles/series/tt22248376:1:1/videoHash=abc&filename=Season%201%2F100%bad.mkv.json',
+    { host: 'localhost:7000' }
+  );
+  assert.strictEqual(extraSlash.status, 200);
+  assert.ok(Number(extraSlash.headers['Content-Length']) > 0);
+  const headManifest = await callHandler('/manifest.json', { host: 'localhost:7000' }, 'HEAD');
+  assert.strictEqual(headManifest.status, 200);
+  assert.strictEqual(headManifest.body, '');
+  assert.ok(Number(headManifest.headers['Content-Length']) > 0);
+  passed++;
+  console.log('ok - Handler soporta barras/% raros en :extra y peticiones HEAD con Content-Length');
 
   const prevKey = process.env.OPENSUBTITLES_API_KEY;
   try {
