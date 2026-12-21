@@ -6,6 +6,7 @@
 const assert = require('assert');
 const {
   alignPairs,
+  pairsFromDualSrt,
   matchPatterns,
   selectCards,
   cardsToTsv,
@@ -186,6 +187,20 @@ ok('buildAnkiConnectNotes arma notas Basic con metadatos HTML escapados y tags',
   assert.ok(notes[0].fields.Back.includes('<small>'));
   assert.ok(notes[0].tags.includes('dual_subs'));
   assert.ok(notes[0].tags.includes('frieren_s01e01'));
+});
+
+ok('pairsFromDualSrt extrae pares JP+EN de un SRT dual ya fusionado', () => {
+  const dualCues = [
+    { start: 1000, end: 3000, text: "If it rains, it's cancelled.\n雨が降ったら中止になる。" },
+    { start: 3000, end: 4000, text: 'Only English line' },
+    { start: 5000, end: 7000, text: '窓を開けてあるよ。\nI left the window open.' },
+  ];
+  const extracted = pairsFromDualSrt(dualCues);
+  assert.strictEqual(extracted.length, 2);
+  assert.strictEqual(extracted[0].jp, '雨が降ったら中止になる。');
+  assert.strictEqual(extracted[0].en, "If it rains, it's cancelled.");
+  assert.strictEqual(extracted[1].jp, '窓を開けてあるよ。');
+  assert.strictEqual(extracted[1].en, 'I left the window open.');
 });
 
 ok('formatTime formatea m:ss y h:mm:ss', () => {

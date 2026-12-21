@@ -16,6 +16,7 @@
 // Opciones:
 //   --count N       tarjetas a generar (default 10)
 //   --lang en|es    segundo idioma en el modo --id (default en)
+//   --addon URL     descarga el SRT dual ya fusionado desde tu addon en Vercel (sin llaves locales)
 //   --tag TAG       etiqueta de episodio/serie en Anki (default: derivada del título o archivo)
 //   --out FILE      archivo TSV de salida (default: tarjetas-<id o 'episodio'>.tsv)
 //   --anki          envía las tarjetas directo a Anki vía AnkiConnect (sin importar TSV a mano)
@@ -31,6 +32,7 @@ const path = require('path');
 const { parseSubtitles, decodeSubtitleBuffer, alignSecondaryCues } = require('../lib/subs');
 const {
   alignPairs,
+  pairsFromDualSrt,
   selectCards,
   cardsToTsv,
   buildAnkiConnectNotes,
@@ -60,21 +62,45 @@ function readCuesFromFile(file) {
   return parseSubtitles(decodeSubtitleBuffer(buf), file);
 }
 
-async function cuesById(rawId, lang) {
-  const { findSubtitle, getTitles, getKitsuInfo } = require('../lib/sources');
+function inferType(rawId) {
+  const parts = String(rawId).split(':');
+  return parts.length >= 3 ? 'series' : 'movie';
+}
+
+async function pairsFromAddon(addonBase, rawId, lang) {
   const { parseStremioId } = require('../lib/handler');
   const raw = String(rawId);
-  const isKitsu = raw.startsWith('kitsu:');
-  const parts = raw.split(':');
-  const type = isKitsu
-    ? parts.length >= 3
-      ? 'series'
-      : 'movie'
-    : parts.length >= 3
-      ? 'series'
-      : 'movie';
-  const { imdbId, kitsuId, season, episode } = parseStremioId(type, raw);
-  const ctx = { type, imdbId, kitsuId, season, episode };
+  const type = inferType(raw);
+  const base = String(addonBase).replace(/\/+$/, '').replace(/\/manifest\.json.*$/, '');
+  const url = `${base}/file/${type}/${encodeURIComponent(raw)}/${lang}.srt`;
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`El addon respondió HTTP ${res.status} en ${url}`);
+  }
+  const text = await res.text();
+  const cues = parseSubtitles(text, 'dual.srt');
+  const pairs = pairsFromDualSrt(cues);
+  const parsed = parseStremioId(type, raw);
+  const idBase = sanitizeTag(
+    parsed.kitsuId || parsed.anilistId || parsed.malId || parsed.tmdbId || parsed.imdbId || raw
+  );
+  const epSuffix =
+    parsed.episode !== null && parsed.episode !== undefined
+      ? parsed.season !== null && parsed.season !== undefined
+        ? `_s${String(parsed.season).padStart(2, '0')}e${String(parsed.episode).padStart(2, '0')}`
+        : `_e${String(parsed.episode).padStart(2, '0')}`
+      : '';
+  return { pairs, autoTag: `${idBase}${epSuffix}` };
+}
+
+async function cuesById(rawId, lang) {
+  const { findSubtitle, getTitles, getKitsuInfo, getAnilistInfo } = require('../lib/sources');
+  const { parseStremioId } = require('../lib/handler');
+  const raw = String(rawId);
+  const type = inferType(raw);
+  const parsed = parseStremioId(type, raw);
+  const { imdbId, kitsuId, anilistId, malId, tmdbId, season, episode } = parsed;
+  const ctx = { type, ...parsed };
   const [jp, second, metaTitles] = await Promise.all([
     findSubtitle('ja', ctx),
     findSubtitle(lang, ctx),
@@ -82,9 +108,17 @@ async function cuesById(rawId, lang) {
       ? getKitsuInfo(kitsuId)
           .then((k) => (k ? k.titles : []))
           .catch(() => [])
-      : getTitles(type, imdbId).catch(() => []),
+      : anilistId
+        ? getAnilistInfo(anilistId, type)
+            .then((a) => (a ? a.titles : []))
+            .catch(() => [])
+        : imdbId
+          ? getTitles(type, imdbId).catch(() => [])
+          : Promise.resolve([]),
   ]);
-  const titleBase = sanitizeTag((metaTitles && metaTitles[0]) || kitsuId || imdbId);
+  const titleBase = sanitizeTag(
+    (metaTitles && metaTitles[0]) || kitsuId || anilistId || malId || tmdbId || imdbId
+  );
   const epSuffix =
     episode !== null && episode !== undefined
       ? season !== null && season !== undefined
@@ -130,8 +164,13 @@ async function main() {
 
   let jpCues;
   let secondCues;
+  let pairs;
+  let offsetMs = 0;
   let label;
   let autoTag = '';
+
+  const addonUrl =
+    (typeof args.addon === 'string' && args.addon) || process.env.DUAL_SUBS_ADDON_URL || '';
 
   if (args.jp && args.en) {
     jpCues = readCuesFromFile(args.jp);
@@ -142,6 +181,15 @@ async function main() {
       console.error('Alguno de los dos archivos no trajo cues legibles.');
       process.exit(1);
     }
+  } else if (args.id && addonUrl) {
+    label = String(args.id).replace(/[:]/g, '-');
+    const res = await pairsFromAddon(addonUrl, args.id, lang);
+    pairs = res.pairs;
+    autoTag = res.autoTag;
+    if (!pairs.length) {
+      console.error(`El SRT del addon para ${args.id} no trajo líneas duales JP+${lang.toUpperCase()}.`);
+      process.exit(1);
+    }
   } else if (args.id) {
     label = String(args.id).replace(/[:]/g, '-');
     const { jp, second, autoTag: idTag } = await cuesById(args.id, lang);
@@ -149,14 +197,14 @@ async function main() {
     if (!jp) {
       console.error(
         `Sin subtítulo en japonés para ${args.id}. En anime sale de Kitsunekko sin llave; ` +
-          'el resto de títulos necesita OPENSUBTITLES_API_KEY.'
+          'para Jimaku configura JIMAKU_API_KEY o usa --addon https://<tu-proyecto>.vercel.app.'
       );
       process.exit(1);
     }
     if (!second) {
       console.error(
         `Hubo japonés pero no ${lang.toUpperCase()} para ${args.id}: el segundo idioma sale de ` +
-          'OpenSubtitles y necesita la API key gratis en la variable OPENSUBTITLES_API_KEY.'
+          'OpenSubtitles v3 o OpenSubtitles API (OPENSUBTITLES_API_KEY).'
       );
       process.exit(1);
     }
@@ -164,13 +212,16 @@ async function main() {
     secondCues = second.cues;
   } else {
     console.error(
-      'Falta el origen: usa --jp/--en con dos archivos o --id con el id de IMDb. Ver la cabecera de este archivo.'
+      'Falta el origen: usa --jp/--en con dos archivos o --id con el id de IMDb/Kitsu/AniList. Ver la cabecera de este archivo.'
     );
     process.exit(1);
   }
 
-  const { cues: alignedSecond, offsetMs } = alignSecondaryCues(jpCues, secondCues);
-  const pairs = alignPairs(jpCues, alignedSecond, { autoOffset: false });
+  if (!pairs) {
+    const aligned = alignSecondaryCues(jpCues, secondCues);
+    offsetMs = aligned.offsetMs;
+    pairs = alignPairs(jpCues, aligned.cues, { autoOffset: false });
+  }
   const cards = selectCards(pairs, count);
   if (!cards.length) {
     console.error('No salieron tarjetas: las dos pistas no se solapan o todo cayó en los filtros.');
