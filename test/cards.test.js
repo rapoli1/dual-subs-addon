@@ -6,6 +6,7 @@
 const assert = require('assert');
 const {
   DUAL_SUBS_MODEL,
+  DUAL_SUBS_VOCAB_MODEL,
   alignPairs,
   pairsFromDualSrt,
   matchPatterns,
@@ -23,6 +24,7 @@ const {
   fixContextualReadings,
   tokenizeBatch,
 } = require('../lib/furigana');
+const { parseJishoEntry, selectVocabCards } = require('../lib/vocab');
 
 let passed = 0;
 function ok(name, fn) {
@@ -387,6 +389,102 @@ ok('pairsFromDualSrt une dos líneas JP seguidas cuando el EN las agrupa en un s
   assert.ok(!matchPatterns('隠すなって もっと 見せて').some((p) => p.slug === 'temo'));
 });
 
-console.log(`\n${passed} pruebas pasaron.`);
-console.log('\n--- TSV de ejemplo ---\n');
-console.log(cardsToTsv(cards));
+ok('parseJishoEntry extrae lectura, JLPT y definición, y descarta nombres propios', () => {
+  const entry = parseJishoEntry('信頼', [
+    {
+      slug: '信頼',
+      is_common: true,
+      jlpt: ['jlpt-n3'],
+      japanese: [{ word: '信頼', reading: 'しんらい' }],
+      senses: [
+        {
+          english_definitions: ['reliance', 'trust', 'faith', 'confidence'],
+          parts_of_speech: ['Noun', 'Suru verb - included'],
+        },
+      ],
+    },
+  ]);
+  assert.strictEqual(entry.word, '信頼');
+  assert.strictEqual(entry.reading, 'しんらい');
+  assert.strictEqual(entry.jlpt, 'JLPT N3');
+  assert.ok(entry.meaning.includes('trust'));
+
+  const placeOnly = parseJishoEntry('東京', [
+    {
+      slug: '東京',
+      is_common: false,
+      jlpt: [],
+      japanese: [{ word: '東京', reading: 'とうきょう' }],
+      senses: [{ english_definitions: ['Tokyo'], parts_of_speech: ['Place'] }],
+    },
+  ]);
+  assert.strictEqual(placeOnly, null);
+});
+
+(async () => {
+  const mockDict = {
+    信頼: {
+      word: '信頼',
+      reading: 'しんらい',
+      jlptNum: 3,
+      jlpt: 'JLPT N3',
+      jlptSlug: 'jlpt_n3',
+      isCommon: true,
+      pos: 'Noun · Suru verb',
+      meaning: 'reliance, trust, faith',
+    },
+    得意: {
+      word: '得意',
+      reading: 'とくい',
+      jlptNum: 4,
+      jlpt: 'JLPT N4',
+      jlptSlug: 'jlpt_n4',
+      isCommon: true,
+      pos: 'Na-adj',
+      meaning: "one's strong point, pride",
+    },
+    学生: {
+      word: '学生',
+      reading: 'がくせい',
+      jlptNum: 5,
+      jlpt: 'JLPT N5',
+      jlptSlug: 'jlpt_n5',
+      isCommon: true,
+      pos: 'Noun',
+      meaning: 'student',
+    },
+  };
+  const vocabPairs = [
+    { start: 10000, end: 13000, jp: 'だから… 信頼してやってくれ', en: 'So... trust them.' },
+    { start: 50000, end: 53000, jp: '国語が得意らしいからな 水之江君', en: 'You are good at Japanese, Mizunoe.' },
+    { start: 90000, end: 93000, jp: 'あの学生はとても元気だよ', en: 'That student is very energetic.' },
+  ];
+  const vCards = await selectVocabCards(vocabPairs, 5, {
+    glossary: { 水之江: 'みずのえ' },
+    lookup: async (w) => mockDict[w] || null,
+  });
+  assert.strictEqual(vCards.length, 2);
+  assert.ok(vCards.some((c) => c.word === '信頼'));
+  assert.ok(vCards.some((c) => c.word === '得意'));
+  assert.ok(!vCards.some((c) => c.word === '学生')); // N5 descartado
+
+  const notes = buildAnkiConnectNotes(vCards, {
+    deck: 'Dual Subs::Test::Vocabulario',
+    model: DUAL_SUBS_VOCAB_MODEL.modelName,
+    extraTags: ['ep01'],
+  });
+  assert.strictEqual(notes[0].modelName, 'Dual Subs Vocab');
+  assert.ok(notes[0].fields.Sentence.includes('<span class="target"><ruby>信頼<rt>しんらい</rt></ruby></span>'));
+  assert.strictEqual(notes[0].fields.Word, '信頼');
+  assert.strictEqual(notes[0].fields.Reading, 'しんらい');
+  assert.ok(notes[0].tags.includes('vocab'));
+  assert.ok(notes[0].tags.includes('jlpt_n3'));
+  passed++;
+  console.log('ok - selectVocabCards y Dual Subs Vocab resaltan la palabra objetivo, filtran N5 y nombres');
+  console.log(`\n${passed} pruebas pasaron.`);
+  console.log('\n--- TSV de ejemplo ---\n');
+  console.log(cardsToTsv(cards));
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

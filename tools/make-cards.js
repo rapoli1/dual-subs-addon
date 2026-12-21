@@ -14,14 +14,15 @@
 //   node tools/make-cards.js --id tt0816692 --lang es
 //
 // Opciones:
+//   --mode MODO     grammar (default, gramática N4–N3) o vocab (vocabulario clave vía Jisho/JMdict)
 //   --count N       tarjetas a generar (default 10)
 //   --lang en|es    segundo idioma en el modo --id (default en)
 //   --addon URL     descarga el SRT dual ya fusionado desde tu addon en Vercel (sin llaves locales)
 //   --tag TAG       etiqueta de episodio/serie en Anki (default: derivada del título o archivo)
 //   --out FILE      archivo TSV de salida (default: tarjetas-<id o 'episodio'>.tsv)
 //   --anki          envía las tarjetas directo a Anki vía AnkiConnect (sin importar TSV a mano)
-//   --deck NOMBRE   mazo destino para --anki (default: "Dual Subs")
-//   --model NOMBRE  tipo de nota para --anki (default: "Dual Subs JP"; se crea solo si falta)
+//   --deck NOMBRE   mazo destino para --anki (default: "Dual Subs" o "Dual Subs::Vocabulario")
+//   --model NOMBRE  tipo de nota para --anki (default: "Dual Subs JP" o "Dual Subs Vocab")
 //   --no-furigana   desactiva la generación automática de furigana (<ruby>) en macOS
 //   --anki-url URL  endpoint de AnkiConnect (default: $ANKICONNECT_URL o http://127.0.0.1:8765)
 //
@@ -33,6 +34,7 @@ const path = require('path');
 const { parseSubtitles, decodeSubtitleBuffer, alignSecondaryCues } = require('../lib/subs');
 const {
   DUAL_SUBS_MODEL,
+  DUAL_SUBS_VOCAB_MODEL,
   alignPairs,
   pairsFromDualSrt,
   selectCards,
@@ -41,6 +43,7 @@ const {
   sanitizeTag,
 } = require('../lib/cards');
 const { tokenizeBatch, fetchAnilistGlossary } = require('../lib/furigana');
+const { selectVocabCards } = require('../lib/vocab');
 
 function parseArgs(argv) {
   const args = {};
@@ -174,26 +177,26 @@ async function resolveAnilistIdForGlossary(rawId) {
   return null;
 }
 
-async function ensureDualSubsModel(url) {
+async function ensureAnkiModel(url, modelDef) {
   const models = await ankiInvoke(url, 'modelNames');
-  if (!Array.isArray(models) || !models.includes(DUAL_SUBS_MODEL.modelName)) {
+  if (!Array.isArray(models) || !models.includes(modelDef.modelName)) {
     await ankiInvoke(url, 'createModel', {
-      modelName: DUAL_SUBS_MODEL.modelName,
-      inOrderFields: DUAL_SUBS_MODEL.inOrderFields,
-      css: DUAL_SUBS_MODEL.css,
-      cardTemplates: DUAL_SUBS_MODEL.cardTemplates,
+      modelName: modelDef.modelName,
+      inOrderFields: modelDef.inOrderFields,
+      css: modelDef.css,
+      cardTemplates: modelDef.cardTemplates,
     });
     return true;
   }
   const templates = {};
-  for (const t of DUAL_SUBS_MODEL.cardTemplates) {
+  for (const t of modelDef.cardTemplates) {
     templates[t.Name] = { Front: t.Front, Back: t.Back };
   }
   await ankiInvoke(url, 'updateModelTemplates', {
-    model: { name: DUAL_SUBS_MODEL.modelName, templates },
+    model: { name: modelDef.modelName, templates },
   });
   await ankiInvoke(url, 'updateModelStyling', {
-    model: { name: DUAL_SUBS_MODEL.modelName, css: DUAL_SUBS_MODEL.css },
+    model: { name: modelDef.modelName, css: modelDef.css },
   });
   return false;
 }
@@ -201,7 +204,9 @@ async function ensureDualSubsModel(url) {
 async function pushToAnkiConnect(cards, { deck, model, url, extraTags }) {
   let modelCreated = false;
   if (model === DUAL_SUBS_MODEL.modelName) {
-    modelCreated = await ensureDualSubsModel(url);
+    modelCreated = await ensureAnkiModel(url, DUAL_SUBS_MODEL);
+  } else if (model === DUAL_SUBS_VOCAB_MODEL.modelName) {
+    modelCreated = await ensureAnkiModel(url, DUAL_SUBS_VOCAB_MODEL);
   }
   await ankiInvoke(url, 'createDeck', { deck });
   const notes = buildAnkiConnectNotes(cards, { deck, model, extraTags });
@@ -213,6 +218,7 @@ async function pushToAnkiConnect(cards, { deck, model, url, extraTags }) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
+  const mode = args.mode === 'vocab' ? 'vocab' : 'grammar';
   const count = Math.max(1, Number(args.count) || 10);
   const lang = args.lang === 'es' ? 'es' : 'en';
 
@@ -276,7 +282,18 @@ async function main() {
     offsetMs = aligned.offsetMs;
     pairs = alignPairs(jpCues, aligned.cues, { autoOffset: false });
   }
-  const cards = selectCards(pairs, count);
+
+  let glossary = {};
+  let anilistId = null;
+  if (mode === 'vocab' || (args.anki && !args['no-furigana'])) {
+    anilistId = await resolveAnilistIdForGlossary(args.id);
+    glossary = anilistId ? await fetchAnilistGlossary(anilistId) : {};
+  }
+
+  const cards =
+    mode === 'vocab'
+      ? await selectVocabCards(pairs, count, { glossary })
+      : selectCards(pairs, count);
   if (!cards.length) {
     console.error('No salieron tarjetas: las dos pistas no se solapan o todo cayó en los filtros.');
     process.exit(1);
@@ -289,34 +306,41 @@ async function main() {
     console.log(`Desfase JP↔${lang.toUpperCase()} corregido automáticamente: ${offsetMs > 0 ? '+' : ''}${offsetMs} ms`);
   }
   console.log(`Pares JP+${lang.toUpperCase()} alineados: ${pairs.length}`);
-  console.log(`Tarjetas generadas: ${cards.length} (meta: ${count})`);
+  console.log(`Tarjetas generadas (${mode}): ${cards.length} (meta: ${count})`);
   if (episodeTag) console.log(`Etiqueta de episodio: ${episodeTag}`);
+  const glossaryCount = Object.keys(glossary).length;
+  if (glossaryCount) {
+    console.log(`Glosario de personajes (AniList ${anilistId}): ${glossaryCount} lecturas`);
+  }
   for (const c of cards) {
-    const tag = c.patterns.length ? ` [${c.patterns[0]}]` : '';
-    console.log(`  ${c.jp}${tag}`);
+    if (mode === 'vocab') {
+      const lv = c.jlpt ? ` ${c.jlpt}` : '';
+      console.log(`  ${c.word} (${c.reading}${lv}) — ${c.meaning} | ${c.jp}`);
+    } else {
+      const tag = c.patterns.length ? ` [${c.patterns[0]}]` : '';
+      console.log(`  ${c.jp}${tag}`);
+    }
   }
 
   if (args.anki) {
-    const deck = typeof args.deck === 'string' ? args.deck : 'Dual Subs';
-    const model =
-      typeof args.model === 'string' ? args.model : DUAL_SUBS_MODEL.modelName;
+    const defaultDeck = mode === 'vocab' ? 'Dual Subs::Vocabulario' : 'Dual Subs';
+    const defaultModel =
+      mode === 'vocab' ? DUAL_SUBS_VOCAB_MODEL.modelName : DUAL_SUBS_MODEL.modelName;
+    const deck = typeof args.deck === 'string' ? args.deck : defaultDeck;
+    const model = typeof args.model === 'string' ? args.model : defaultModel;
     const ankiUrl =
       (typeof args['anki-url'] === 'string' && args['anki-url']) ||
       process.env.ANKICONNECT_URL ||
       'http://127.0.0.1:8765';
     let cardsToPush = cards;
-    if (model === DUAL_SUBS_MODEL.modelName && !args['no-furigana']) {
-      const anilistId = await resolveAnilistIdForGlossary(args.id);
-      const glossary = anilistId ? await fetchAnilistGlossary(anilistId) : {};
-      const glossaryCount = Object.keys(glossary).length;
-      if (glossaryCount) {
-        console.log(`Glosario de personajes (AniList ${anilistId}): ${glossaryCount} lecturas`);
-      }
+    if (mode === 'grammar' && model === DUAL_SUBS_MODEL.modelName && !args['no-furigana']) {
       const tokenLists = tokenizeBatch(
         cards.map((c) => c.jp),
         { glossary }
       );
       cardsToPush = cards.map((c, i) => ({ ...c, tokens: tokenLists[i] }));
+    } else if (mode === 'vocab' && args['no-furigana']) {
+      cardsToPush = cards.map((c) => ({ ...c, tokens: null }));
     }
     const { added, skipped, modelCreated } = await pushToAnkiConnect(cardsToPush, {
       deck,
@@ -333,8 +357,15 @@ async function main() {
   }
 
   if (!args.anki || args.out) {
-    const out = args.out || `tarjetas-${label}.tsv`;
-    fs.writeFileSync(out, cardsToTsv(cards, { lang, extraTags }), 'utf8');
+    const out = args.out || `tarjetas-${mode === 'vocab' ? 'vocab-' : ''}${label}.tsv`;
+    const tsvCards =
+      mode === 'vocab'
+        ? cards.map((c) => ({
+            ...c,
+            patterns: [`${c.word} (${c.reading}): ${c.meaning}`],
+          }))
+        : cards;
+    fs.writeFileSync(out, cardsToTsv(tsvCards, { lang, extraTags }), 'utf8');
     console.log(`Archivo: ${out} — impórtalo en Anki con Archivo → Importar.`);
   }
 }

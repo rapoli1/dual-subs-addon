@@ -51,9 +51,12 @@ node tools/make-cards.js --id tt22248376:1:1 --tag frieren_s01e01
 # O enviar directo a Anki vía AnkiConnect (crea el tipo de nota "Dual Subs JP" con furigana y resaltado):
 node tools/make-cards.js --id tt22248376:1:1 --anki --deck "Dual Subs::Frieren"
 node tools/make-cards.js --id kitsu:49877:1 --addon https://<tu-proyecto>.vercel.app --anki --deck "Dual Subs::Seitokai"
+
+# Modo vocabulario (palabras clave N4–N3 vía Jisho/JMdict, resaltadas en su frase del episodio):
+node tools/make-cards.js --mode vocab --id kitsu:49877:1 --addon https://<tu-proyecto>.vercel.app --anki --deck "Dual Subs::Seitokai::Vocabulario"
 ```
 
-Por defecto añade automáticamente una etiqueta de episodio (derivada del título o del nombre de archivo) junto con `dual_subs` y los patrones gramaticales, y corrige desfases constantes entre las dos pistas antes de emparejar. Con `--anki` crea/actualiza el tipo de nota **`Dual Subs JP`** (letra japonesa grande `36px`, patrón objetivo resaltado, furigana nativo en macOS visible en frente y reverso, más explicación breve en español) e inserta las notas directo vía AnkiConnect (complemento `2055492159`, omitiendo duplicadas). Usa `--model Basic` si prefieres el modelo básico o `--no-furigana` para texto sin `<ruby>`. Son tarjetas de texto: el audio de la línea y la captura de escena no salen de los subtítulos (eso necesita el archivo de video).
+Por defecto añade automáticamente una etiqueta de episodio (derivada del título o del nombre de archivo) junto con `dual_subs` y los patrones gramaticales, y corrige desfases constantes entre las dos pistas antes de emparejar. Con `--anki` crea/actualiza el tipo de nota **`Dual Subs JP`** (gramática, resaltado naranja) o **`Dual Subs Vocab`** (`--mode vocab`, resaltado azul con forma diccionario, lectura JMdict, nivel JLPT y definición) — ambos con letra japonesa grande `36px` y furigana nativo en macOS (enriquecido con glosario de personajes de AniList) — e inserta las notas directo vía AnkiConnect (complemento `2055492159`, omitiendo duplicadas). Usa `--model Basic` si prefieres el modelo básico o `--no-furigana` para texto sin `<ruby>`. Son tarjetas de texto: el audio de la línea y la captura de escena no salen de los subtítulos (eso necesita el archivo de video).
 
 ## Desplegar en Vercel (Hobby)
 
