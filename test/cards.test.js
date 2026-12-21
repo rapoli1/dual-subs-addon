@@ -368,6 +368,25 @@ ok('selectCards descarta sub-cláusulas partidas que cruzan traducciones JP↔EN
   assert.strictEqual(res[0].jp, '古都吹は 水之江がもらうことになった');
 });
 
+ok('pairsFromDualSrt une dos líneas JP seguidas cuando el EN las agrupa en un solo cue', () => {
+  const shared = [
+    {
+      start: 348348,
+      end: 350183,
+      text: "Well, well, paisen! Since you've been caught, you've gotta pay up!\nさ～て パイセン",
+    },
+    {
+      start: 350183,
+      end: 352769,
+      text: "Well, well, paisen! Since you've been caught, you've gotta pay up!\nやっちゃったからには 出すものあるよね？",
+    },
+  ];
+  const merged = pairsFromDualSrt(shared);
+  assert.strictEqual(merged.length, 1);
+  assert.strictEqual(merged[0].jp, 'さ～て パイセン やっちゃったからには 出すものあるよね？');
+  assert.ok(!matchPatterns('隠すなって もっと 見せて').some((p) => p.slug === 'temo'));
+});
+
 console.log(`\n${passed} pruebas pasaron.`);
 console.log('\n--- TSV de ejemplo ---\n');
 console.log(cardsToTsv(cards));
