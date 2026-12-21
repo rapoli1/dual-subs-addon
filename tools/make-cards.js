@@ -40,7 +40,7 @@ const {
   buildAnkiConnectNotes,
   sanitizeTag,
 } = require('../lib/cards');
-const { tokenizeBatch } = require('../lib/furigana');
+const { tokenizeBatch, fetchAnilistGlossary } = require('../lib/furigana');
 
 function parseArgs(argv) {
   const args = {};
@@ -149,6 +149,29 @@ async function ankiInvoke(url, action, params = {}) {
   const json = await res.json();
   if (json.error) throw new Error(`AnkiConnect (${action}): ${json.error}`);
   return json.result;
+}
+
+async function resolveAnilistIdForGlossary(rawId) {
+  if (!rawId) return null;
+  try {
+    const { parseStremioId } = require('../lib/handler');
+    const { getKitsuInfo, getAnilistId } = require('../lib/sources');
+    const raw = String(rawId);
+    const type = inferType(raw);
+    const parsed = parseStremioId(type, raw);
+    if (parsed.anilistId) return Number(parsed.anilistId);
+    if (parsed.kitsuId) {
+      const info = await getKitsuInfo(parsed.kitsuId);
+      if (info && info.anilistId) return Number(info.anilistId);
+    }
+    if (parsed.imdbId) {
+      const id = await getAnilistId(type, parsed.imdbId, parsed.season);
+      if (id) return Number(id);
+    }
+  } catch {
+    // Sin red o sin mapeo AniList: seguimos con el tokenizador normal.
+  }
+  return null;
 }
 
 async function ensureDualSubsModel(url) {
@@ -283,7 +306,16 @@ async function main() {
       'http://127.0.0.1:8765';
     let cardsToPush = cards;
     if (model === DUAL_SUBS_MODEL.modelName && !args['no-furigana']) {
-      const tokenLists = tokenizeBatch(cards.map((c) => c.jp));
+      const anilistId = await resolveAnilistIdForGlossary(args.id);
+      const glossary = anilistId ? await fetchAnilistGlossary(anilistId) : {};
+      const glossaryCount = Object.keys(glossary).length;
+      if (glossaryCount) {
+        console.log(`Glosario de personajes (AniList ${anilistId}): ${glossaryCount} lecturas`);
+      }
+      const tokenLists = tokenizeBatch(
+        cards.map((c) => c.jp),
+        { glossary }
+      );
       cardsToPush = cards.map((c, i) => ({ ...c, tokens: tokenLists[i] }));
     }
     const { added, skipped, modelCreated } = await pushToAnkiConnect(cardsToPush, {

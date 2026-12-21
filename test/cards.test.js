@@ -16,7 +16,13 @@ const {
   buildAnkiConnectNotes,
   formatTime,
 } = require('../lib/cards');
-const { splitKanjiReading } = require('../lib/furigana');
+const {
+  splitKanjiReading,
+  romajiToHiragana,
+  extractCharacterGlossary,
+  fixContextualReadings,
+  tokenizeBatch,
+} = require('../lib/furigana');
 
 let passed = 0;
 function ok(name, fn) {
@@ -295,6 +301,71 @@ ok('buildAnkiConnectNotes arma notas Dual Subs JP con resaltado, furigana y nota
   assert.ok(notes[0].fields.GrammarNote.includes('Obligación'));
   assert.strictEqual(notes[0].fields.Translation, sample.en);
   assert.ok(notes[0].fields.Time.length >= 4);
+});
+
+ok('romajiToHiragana y extractCharacterGlossary infieren lecturas de personajes de AniList', () => {
+  assert.strictEqual(romajiToHiragana('Mizunoe'), 'みずのえ');
+  assert.strictEqual(romajiToHiragana('Kotobuki'), 'ことぶき');
+  assert.strictEqual(romajiToHiragana('Honma'), 'ほんま');
+  assert.strictEqual(romajiToHiragana('Chloe'), null);
+
+  const glossary = extractCharacterGlossary([
+    { name: { native: '水之江梅', last: 'Mizunoe', first: 'Ume' } },
+    { name: { native: '水之江松', last: 'Mizunoe', first: 'Shou' } },
+    { name: { native: '古都吹寿子', last: 'Kotobuki', first: 'Hisako' } },
+    { name: { native: '古都吹太賀', last: 'Kotobuki', first: 'Taiga' } },
+    { name: { native: '陸奥こまろ', last: 'Michinoku', first: 'Komaro' } },
+  ]);
+  assert.strictEqual(glossary['水之江'], 'みずのえ');
+  assert.strictEqual(glossary['古都吹'], 'ことぶき');
+  assert.strictEqual(glossary['陸奥'], 'みちのく');
+});
+
+ok('fixContextualReadings distingue なに y なん, y tokenizeBatch aplica glosario de nombres', () => {
+  const naniO = fixContextualReadings([
+    { text: '何', reading: 'なん' },
+    { text: 'を', reading: null },
+  ]);
+  assert.strictEqual(naniO[0].reading, 'なに');
+
+  const nanNin = fixContextualReadings([
+    { text: '何', reading: 'なん' },
+    { text: '人', reading: 'にん' },
+  ]);
+  assert.strictEqual(nanNin[0].reading, 'なん');
+
+  const nanDa = fixContextualReadings([
+    { text: '何', reading: 'なん' },
+    { text: 'だ', reading: null },
+  ]);
+  assert.strictEqual(nanDa[0].reading, 'なん');
+
+  const [toks] = tokenizeBatch(['大変そうだな 水之江君'], {
+    glossary: { 水之江: 'みずのえ' },
+  });
+  const mizu = toks.find((t) => t.text === '水之江');
+  const kun = toks.find((t) => t.text === '君');
+  assert.ok(mizu && mizu.reading === 'みずのえ');
+  assert.ok(kun && kun.reading === 'くん');
+
+  const juu = fixContextualReadings([
+    { text: '今週', reading: 'こんしゅう' },
+    { text: '中', reading: 'ちゅう' },
+    { text: 'に', reading: null },
+  ]);
+  assert.strictEqual(juu[1].reading, 'じゅう');
+});
+
+ok('selectCards descarta sub-cláusulas partidas que cruzan traducciones JP↔EN', () => {
+  const broken = [
+    { start: 10000, end: 13000, jp: '火災報知器 作動させて', en: 'smoking in the bathroom.' },
+    { start: 50000, end: 53000, jp: 'トイレでタバコ吸って', en: 'She set off the fire alarm,' },
+    { start: 90000, end: 93000, jp: '何かの始まりを予感させる 胸の高鳴りは', en: 'My heart is racing.' },
+    { start: 130000, end: 133000, jp: '古都吹は 水之江がもらうことになった', en: 'It was decided Mizunoe gets Kotobuki.' },
+  ];
+  const res = selectCards(broken, 10);
+  assert.strictEqual(res.length, 1);
+  assert.strictEqual(res[0].jp, '古都吹は 水之江がもらうことになった');
 });
 
 console.log(`\n${passed} pruebas pasaron.`);
