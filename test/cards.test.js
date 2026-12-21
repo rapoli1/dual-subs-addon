@@ -5,14 +5,18 @@
 
 const assert = require('assert');
 const {
+  DUAL_SUBS_MODEL,
   alignPairs,
   pairsFromDualSrt,
   matchPatterns,
+  findPatternSpan,
+  renderHighlightedRuby,
   selectCards,
   cardsToTsv,
   buildAnkiConnectNotes,
   formatTime,
 } = require('../lib/cards');
+const { splitKanjiReading } = require('../lib/furigana');
 
 let passed = 0;
 function ok(name, fn) {
@@ -206,6 +210,91 @@ ok('pairsFromDualSrt extrae pares JP+EN de un SRT dual ya fusionado', () => {
 ok('formatTime formatea m:ss y h:mm:ss', () => {
   assert.strictEqual(formatTime(65000), '01:05');
   assert.strictEqual(formatTime(3723000), '1:02:03');
+});
+
+ok('splitKanjiReading recorta okurigana inicial, final e interno sin desalinear', () => {
+  assert.deepStrictEqual(splitKanjiReading('減らさ', 'へらさ'), [
+    { text: '減', reading: 'へ' },
+    { text: 'らさ', reading: null },
+  ]);
+  assert.deepStrictEqual(splitKanjiReading('お願い', 'おねがい'), [
+    { text: 'お', reading: null },
+    { text: '願', reading: 'ねが' },
+    { text: 'い', reading: null },
+  ]);
+  assert.deepStrictEqual(splitKanjiReading('取り出す', 'とりだす'), [
+    { text: '取', reading: 'と' },
+    { text: 'り', reading: null },
+    { text: '出', reading: 'だ' },
+    { text: 'す', reading: null },
+  ]);
+  assert.deepStrictEqual(splitKanjiReading('ひらがな', 'ひらがな'), [
+    { text: 'ひらがな', reading: null },
+  ]);
+});
+
+ok('renderHighlightedRuby combina <ruby> y <span class="target"> en conjugaciones completas', () => {
+  const html1 = renderHighlightedRuby(
+    'こんなの減らされちゃうよ',
+    [
+      { text: 'こんなの', reading: null },
+      { text: '減', reading: 'へ' },
+      { text: 'らされちゃうよ', reading: null },
+    ],
+    'te-shimau'
+  );
+  assert.strictEqual(
+    html1,
+    'こんなの<ruby>減<rt>へ</rt></ruby>らされ<span class="target">ちゃう</span>よ'
+  );
+
+  // Patrón con kanji incluido (ようと思う) y cruce de borde en token kana
+  const html2 = renderHighlightedRuby(
+    '日本へ行こうと思う。',
+    [
+      { text: '日本', reading: 'にほん' },
+      { text: 'へ', reading: null },
+      { text: '行', reading: 'い' },
+      { text: 'こう', reading: null },
+      { text: 'と', reading: null },
+      { text: '思', reading: 'おも' },
+      { text: 'う。', reading: null },
+    ],
+    'you-to-omou'
+  );
+  assert.strictEqual(
+    html2,
+    '<ruby>日本<rt>にほん</rt></ruby>へ<ruby>行<rt>い</rt></ruby>こ<span class="target">うと<ruby>思<rt>おも</rt></ruby>う</span>。'
+  );
+
+  // Grupo de captura en のに resalta solo のに
+  const span = findPatternSpan('せっかく来たのに。', 'noni');
+  assert.strictEqual('せっかく来たのに。'.slice(span.start, span.end), 'のに');
+});
+
+ok('buildAnkiConnectNotes arma notas Dual Subs JP con resaltado, furigana y nota gramatical', () => {
+  const sample = {
+    ...cards.find((c) => c.slugs.includes('nakereba')),
+    tokens: [
+      { text: '明日', reading: 'あした' },
+      { text: 'までにレポートを', reading: null },
+      { text: '書', reading: 'か' },
+      { text: 'かなければならない。', reading: null },
+    ],
+  };
+  const notes = buildAnkiConnectNotes([sample], {
+    deck: 'Dual Subs::Test',
+    model: DUAL_SUBS_MODEL.modelName,
+    extraTags: ['ep01'],
+  });
+  assert.strictEqual(notes.length, 1);
+  assert.strictEqual(notes[0].modelName, 'Dual Subs JP');
+  assert.ok(notes[0].fields.Sentence.includes('<ruby>明日<rt>あした</rt></ruby>'));
+  assert.ok(notes[0].fields.Sentence.includes('<span class="target">なければならない</span>'));
+  assert.strictEqual(notes[0].fields.Grammar, '〜なければならない (obligación)');
+  assert.ok(notes[0].fields.GrammarNote.includes('Obligación'));
+  assert.strictEqual(notes[0].fields.Translation, sample.en);
+  assert.ok(notes[0].fields.Time.length >= 4);
 });
 
 console.log(`\n${passed} pruebas pasaron.`);

@@ -21,7 +21,8 @@
 //   --out FILE      archivo TSV de salida (default: tarjetas-<id o 'episodio'>.tsv)
 //   --anki          envía las tarjetas directo a Anki vía AnkiConnect (sin importar TSV a mano)
 //   --deck NOMBRE   mazo destino para --anki (default: "Dual Subs")
-//   --model NOMBRE  tipo de nota para --anki (default: "Basic")
+//   --model NOMBRE  tipo de nota para --anki (default: "Dual Subs JP"; se crea solo si falta)
+//   --no-furigana   desactiva la generación automática de furigana (<ruby>) en macOS
 //   --anki-url URL  endpoint de AnkiConnect (default: $ANKICONNECT_URL o http://127.0.0.1:8765)
 //
 // El TSV se importa en Anki con Archivo → Importar; con --anki se insertan directo
@@ -31,6 +32,7 @@ const fs = require('fs');
 const path = require('path');
 const { parseSubtitles, decodeSubtitleBuffer, alignSecondaryCues } = require('../lib/subs');
 const {
+  DUAL_SUBS_MODEL,
   alignPairs,
   pairsFromDualSrt,
   selectCards,
@@ -38,6 +40,7 @@ const {
   buildAnkiConnectNotes,
   sanitizeTag,
 } = require('../lib/cards');
+const { tokenizeBatch } = require('../lib/furigana');
 
 function parseArgs(argv) {
   const args = {};
@@ -148,13 +151,41 @@ async function ankiInvoke(url, action, params = {}) {
   return json.result;
 }
 
+async function ensureDualSubsModel(url) {
+  const models = await ankiInvoke(url, 'modelNames');
+  if (!Array.isArray(models) || !models.includes(DUAL_SUBS_MODEL.modelName)) {
+    await ankiInvoke(url, 'createModel', {
+      modelName: DUAL_SUBS_MODEL.modelName,
+      inOrderFields: DUAL_SUBS_MODEL.inOrderFields,
+      css: DUAL_SUBS_MODEL.css,
+      cardTemplates: DUAL_SUBS_MODEL.cardTemplates,
+    });
+    return true;
+  }
+  const templates = {};
+  for (const t of DUAL_SUBS_MODEL.cardTemplates) {
+    templates[t.Name] = { Front: t.Front, Back: t.Back };
+  }
+  await ankiInvoke(url, 'updateModelTemplates', {
+    model: { name: DUAL_SUBS_MODEL.modelName, templates },
+  });
+  await ankiInvoke(url, 'updateModelStyling', {
+    model: { name: DUAL_SUBS_MODEL.modelName, css: DUAL_SUBS_MODEL.css },
+  });
+  return false;
+}
+
 async function pushToAnkiConnect(cards, { deck, model, url, extraTags }) {
+  let modelCreated = false;
+  if (model === DUAL_SUBS_MODEL.modelName) {
+    modelCreated = await ensureDualSubsModel(url);
+  }
   await ankiInvoke(url, 'createDeck', { deck });
   const notes = buildAnkiConnectNotes(cards, { deck, model, extraTags });
   const ids = await ankiInvoke(url, 'addNotes', { notes });
   const added = (ids || []).filter(Boolean).length;
   const skipped = notes.length - added;
-  return { added, skipped };
+  return { added, skipped, modelCreated };
 }
 
 async function main() {
@@ -244,19 +275,28 @@ async function main() {
 
   if (args.anki) {
     const deck = typeof args.deck === 'string' ? args.deck : 'Dual Subs';
-    const model = typeof args.model === 'string' ? args.model : 'Basic';
+    const model =
+      typeof args.model === 'string' ? args.model : DUAL_SUBS_MODEL.modelName;
     const ankiUrl =
       (typeof args['anki-url'] === 'string' && args['anki-url']) ||
       process.env.ANKICONNECT_URL ||
       'http://127.0.0.1:8765';
-    const { added, skipped } = await pushToAnkiConnect(cards, {
+    let cardsToPush = cards;
+    if (model === DUAL_SUBS_MODEL.modelName && !args['no-furigana']) {
+      const tokenLists = tokenizeBatch(cards.map((c) => c.jp));
+      cardsToPush = cards.map((c, i) => ({ ...c, tokens: tokenLists[i] }));
+    }
+    const { added, skipped, modelCreated } = await pushToAnkiConnect(cardsToPush, {
       deck,
       model,
       url: ankiUrl,
       extraTags,
     });
+    if (modelCreated) {
+      console.log(`Tipo de nota "${model}" creado automáticamente en Anki.`);
+    }
     console.log(
-      `AnkiConnect (${deck}): ${added} tarjetas añadidas${skipped ? `, ${skipped} omitidas por duplicadas` : ''}.`
+      `AnkiConnect (${deck} · ${model}): ${added} tarjetas añadidas${skipped ? `, ${skipped} omitidas por duplicadas` : ''}.`
     );
   }
 
